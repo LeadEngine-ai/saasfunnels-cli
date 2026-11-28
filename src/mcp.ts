@@ -95,6 +95,8 @@ export const saasFunnelsMcpToolCapabilityIds = {
   compose_offer: "funnel.draft.author",
   set_up_payment: "funnel.draft.author",
   update_brand_kit: "funnel.draft.author",
+  request_publish: "funnel.draft.author",
+  get_publish_request: "funnel.draft.check",
   save_funnel_routes: "funnel.draft.author",
   send_route_test: "funnel.draft.author",
   set_answer_delivery: "funnel.draft.author",
@@ -388,6 +390,7 @@ export const wholeDataToolNames = new Set([
   "inspect_funnel_entry",
   "get_brand_kit",
   "get_funnel_integrations",
+  "get_publish_request",
   "get_targeting_catalog",
   "get_funnel_targeting",
   "compose_offer",
@@ -397,6 +400,7 @@ export const wholeDataToolNames = new Set([
   "list_funnel_templates",
   "list_funnels",
   "propose_brand_kit",
+  "request_publish",
   "review_offer_terms",
   "run_funnel_test",
   "save_funnel_routes",
@@ -760,6 +764,7 @@ const hostedWorkspaceToolNames = new Set([
   "archive_funnel_draft",
   "get_brand_kit",
   "get_funnel_integrations",
+  "get_publish_request",
   "get_targeting_catalog",
   "get_funnel_targeting",
   "compose_offer",
@@ -770,6 +775,7 @@ const hostedWorkspaceToolNames = new Set([
   "propose_brand_kit",
   "render_funnel",
   "render_funnel_step",
+  "request_publish",
   "review_offer_terms",
   "run_funnel_binding_test",
   "run_funnel_test",
@@ -1390,6 +1396,14 @@ export function saasFunnelsMcpToolDefinitions({
     {
       annotations: readOnly,
       description:
+        "The Funnel's latest publish request from request_publish and the merchant's answer: pending (waiting in Studio), published (approved by publishing), declined, or replaced by a newer request.",
+      inputSchema: funnelIdInput("Funnel ID."),
+      name: "get_publish_request",
+      title: "Get Publish Request",
+    },
+    {
+      annotations: readOnly,
+      description:
         "The workspace's published plans, prices and discounts a Funnel Offer can use, with the plan map to reference in Offer strategies. New discounts are prepared in a draft and created in Studio.",
       inputSchema: emptyLiveInputSchema(),
       name: "get_offer_catalog",
@@ -1748,6 +1762,29 @@ export function saasFunnelsMcpToolDefinitions({
         },
         name: "update_brand_kit",
         title: "Update Brand Kit",
+      },
+      {
+        annotations: {
+          destructiveHint: false,
+          idempotentHint: false,
+          openWorldHint: true,
+          readOnlyHint: false,
+        },
+        description:
+          "Ask the merchant to publish this Funnel's current draft. Nothing goes live: the merchant sees the request on Publish in Studio and by email, and approves by publishing or declines. A newer request replaces one still waiting. Add a short note (up to 280 characters) saying what you changed. Check the answer later with get_publish_request.",
+        inputSchema: {
+          additionalProperties: false,
+          properties: {
+            agent_name: { description: "Your name as the merchant sees it, such as Claude Code.", maxLength: 80, type: "string" },
+            api_base_url: apiBaseUrlSchema,
+            funnel_id: { type: "string" },
+            note: { maxLength: 280, type: "string" },
+          },
+          required: ["funnel_id"],
+          type: "object",
+        },
+        name: "request_publish",
+        title: "Request Publish",
       },
       {
         annotations: {
@@ -2680,7 +2717,7 @@ export async function callSaaSFunnelsMcpTool(
       );
       return renderToolResult(data);
     }
-    if (name === "compose_offer" || name === "set_up_payment" || name === "update_brand_kit") {
+    if (name === "compose_offer" || name === "set_up_payment" || name === "update_brand_kit" || name === "request_publish") {
       if (!options.allowFunnelWrites)
         throw new McpToolExecutionError("Funnel draft writes are disabled.", {
           enablement:
@@ -2697,6 +2734,13 @@ export async function callSaaSFunnelsMcpTool(
         return result(await developerPost("/api/developer-tools/funnels/brand-kit", args, body, options, "funnels:author", "PUT"));
       }
       const funnelId = uuidArg(args, "funnel_id", true);
+      if (name === "request_publish") {
+        const body: JsonObject = {};
+        for (const field of ["agent_name", "note"]) if (typeof args[field] === "string") body[field] = args[field];
+        return result(
+          await developerPost(`/api/developer-tools/funnels/${encodeURIComponent(funnelId)}/publish-request`, args, body, options, "funnels:author"),
+        );
+      }
       const fields =
         name === "compose_offer"
           ? ["action_mode", "agent_name", "batch_id", "discount_key", "element_key", "expected_draft_revision", "objective", "order_bump", "plan_keys", "plan_target", "price_key", "price_keys", "role", "step_key", "variant_id"]
@@ -2887,7 +2931,8 @@ export async function callSaaSFunnelsMcpTool(
       name === "validate_funnel_draft" ||
       name === "get_funnel_outline" ||
       name === "get_funnel_definition" ||
-      name === "get_funnel_integrations"
+      name === "get_funnel_integrations" ||
+      name === "get_publish_request"
     ) {
       const funnelId = uuidArg(args, "funnel_id", true);
       const resource =
@@ -2899,7 +2944,9 @@ export async function callSaaSFunnelsMcpTool(
               ? "definition"
               : name === "get_funnel_integrations"
                 ? "integrations"
-                : "outline";
+                : name === "get_publish_request"
+                  ? "publish-request"
+                  : "outline";
       return result(
         await developerGet(
           `/api/developer-tools/funnels/${encodeURIComponent(funnelId)}/${resource}`,
