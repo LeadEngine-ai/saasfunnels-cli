@@ -92,10 +92,15 @@ describe("SaaSFunnels MCP server", () => {
       "archive_funnel_draft",
       "confirm_event_mapping",
       "create_funnel_draft",
+      "create_image_upload",
       "import_funnel_image",
       "review_offer_terms",
       "run_funnel_binding_test",
       "run_funnel_test",
+      "save_funnel_routes",
+      "send_route_test",
+      "set_answer_delivery",
+      "set_funnel_alerts",
       "set_funnel_targeting",
       "submit_funnel_entry_evidence",
       "update_funnel_draft",
@@ -252,6 +257,59 @@ describe("SaaSFunnels MCP server", () => {
     });
     expect(calls[2]!.body).toEqual({ url: "https://example.com/shot.png" });
     expect(calls[3]!.body).toEqual({ approve: true, expected_draft_revision: 5 });
+  });
+
+  it("sends route, answer delivery and route test changes to their routes (LEA-2283)", async () => {
+    const funnelId = "22222222-2222-4222-8222-222222222222";
+    const destinationId = "33333333-3333-4333-8333-333333333333";
+    const calls: Array<{ body: unknown; method: string; url: string }> = [];
+    const fetchImpl = vi.fn(async (url: RequestInfo | URL, init?: RequestInit) => {
+      calls.push({ body: init?.body ? JSON.parse(String(init.body)) : null, method: init?.method ?? "GET", url: String(url) });
+      return response({ data: { ok: true }, ok: true });
+    }) as unknown as typeof fetch;
+    const options = {
+      allowFunnelWrites: true,
+      apiBaseUrlOverride: "https://app.saasfunnels.test",
+      authorizationHeader: "Bearer hosted-oauth",
+      fetch: fetchImpl,
+      hostedMode: true,
+    };
+    await callSaaSFunnelsMcpTool(
+      "save_funnel_routes",
+      {
+        expected_revision: 2,
+        funnel_id: funnelId,
+        kind: "leads",
+        routes: [{ destination_id: destinationId, events: ["response_submitted"] }],
+        unknown_field: "dropped",
+      },
+      options,
+    );
+    await callSaaSFunnelsMcpTool(
+      "set_answer_delivery",
+      { destination_id: destinationId, enabled: true, expected_revision: null, funnel_id: funnelId },
+      options,
+    );
+    await callSaaSFunnelsMcpTool("send_route_test", { destination_id: destinationId, funnel_id: funnelId }, options);
+    await callSaaSFunnelsMcpTool("set_funnel_alerts", { funnel_id: funnelId, kind: "display_failure", on: true }, options);
+    await callSaaSFunnelsMcpTool("create_image_upload", { byte_length: 2048, content_type: "image/png" }, options);
+    const base = "https://app.saasfunnels.test/api/developer-tools/funnels";
+    expect(calls.map(({ method, url }) => `${method} ${url}`)).toEqual([
+      `POST ${base}/${funnelId}/integrations`,
+      `POST ${base}/${funnelId}/integrations/answers`,
+      `POST ${base}/${funnelId}/integrations/test`,
+      `POST ${base}/${funnelId}/integrations/alerts`,
+      `POST ${base}/images/uploads`,
+    ]);
+    expect(calls[0]!.body).toEqual({
+      expected_revision: 2,
+      kind: "leads",
+      routes: [{ destination_id: destinationId, events: ["response_submitted"] }],
+    });
+    expect(calls[1]!.body).toEqual({ destination_id: destinationId, enabled: true, expected_revision: null });
+    expect(calls[2]!.body).toEqual({ destination_id: destinationId });
+    expect(calls[3]!.body).toEqual({ kind: "display_failure", on: true });
+    expect(calls[4]!.body).toEqual({ byte_length: 2048, content_type: "image/png" });
   });
 
   it("rejects invalid Funnel inputs and local access before fetching", async () => {

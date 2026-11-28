@@ -90,7 +90,12 @@ export const saasFunnelsMcpToolCapabilityIds = {
   get_funnel_targeting: "funnel.draft.check",
   set_funnel_targeting: "funnel.draft.author",
   import_funnel_image: "funnel.draft.author",
+  create_image_upload: "funnel.draft.author",
   review_offer_terms: "funnel.draft.author",
+  save_funnel_routes: "funnel.draft.author",
+  send_route_test: "funnel.draft.author",
+  set_answer_delivery: "funnel.draft.author",
+  set_funnel_alerts: "funnel.draft.author",
   render_funnel: "funnel.draft.check",
   run_funnel_test: "funnel.entry.test",
   render_funnel_step: "funnel.draft.check",
@@ -382,6 +387,7 @@ export const wholeDataToolNames = new Set([
   "get_funnel_integrations",
   "get_targeting_catalog",
   "get_funnel_targeting",
+  "create_image_upload",
   "import_funnel_image",
   "list_funnel_images",
   "list_funnel_templates",
@@ -389,6 +395,10 @@ export const wholeDataToolNames = new Set([
   "propose_brand_kit",
   "review_offer_terms",
   "run_funnel_test",
+  "save_funnel_routes",
+  "send_route_test",
+  "set_answer_delivery",
+  "set_funnel_alerts",
   "set_funnel_targeting",
   "update_funnel_draft",
   "validate_funnel_draft",
@@ -746,6 +756,7 @@ const hostedWorkspaceToolNames = new Set([
   "get_funnel_integrations",
   "get_targeting_catalog",
   "get_funnel_targeting",
+  "create_image_upload",
   "import_funnel_image",
   "list_funnel_images",
   "list_funnel_templates",
@@ -755,6 +766,10 @@ const hostedWorkspaceToolNames = new Set([
   "review_offer_terms",
   "run_funnel_binding_test",
   "run_funnel_test",
+  "save_funnel_routes",
+  "send_route_test",
+  "set_answer_delivery",
+  "set_funnel_alerts",
   "set_funnel_targeting",
   "submit_funnel_entry_evidence",
   "update_funnel_draft",
@@ -1358,7 +1373,7 @@ export function saasFunnelsMcpToolDefinitions({
     {
       annotations: readOnly,
       description:
-        "Where a Funnel sends answers, Leads and Opportunity stages (Slack, HubSpot, Attio, Customer.io, webhooks, email), and the workspace's connected tools. Routes apply to live Funnels and send customer data, so the merchant changes them in Studio (change_in).",
+        "Where a Funnel sends answers, Leads and Opportunity stages (Slack, HubSpot, Attio, Customer.io, webhooks, email), with each destination_id and the revision to send back. Change routes with save_funnel_routes, answers with set_answer_delivery, alerts with set_funnel_alerts, and send a test with send_route_test. New tools are connected in Settings (connect_tools_in).",
       inputSchema: funnelIdInput("Funnel ID."),
       name: "get_funnel_integrations",
       title: "Get Funnel Integrations",
@@ -1582,6 +1597,28 @@ export function saasFunnelsMcpToolDefinitions({
           readOnlyHint: false,
         },
         description:
+          "Get a one-time upload link for an image file you have locally, such as a screenshot (PNG, JPEG, WebP or AVIF, up to 10 MB). Send content_type and the file's exact byte_length, then PUT the file's bytes to upload.url with upload.headers (for example: curl -X PUT -H 'content-type: image/png' --data-binary @shot.png '<url>'). It's checked like a Studio upload; once list_funnel_images shows it, place it with place_with. For an image already online, use import_funnel_image.",
+        inputSchema: {
+          additionalProperties: false,
+          properties: {
+            api_base_url: apiBaseUrlSchema,
+            byte_length: { maximum: 10485760, minimum: 1, type: "integer" },
+            content_type: { enum: ["image/png", "image/jpeg", "image/webp", "image/avif"], type: "string" },
+          },
+          required: ["content_type", "byte_length"],
+          type: "object",
+        },
+        name: "create_image_upload",
+        title: "Create Image Upload",
+      },
+      {
+        annotations: {
+          destructiveHint: false,
+          idempotentHint: false,
+          openWorldHint: true,
+          readOnlyHint: false,
+        },
+        description:
           "Check the terms customers will see for each Offer in a draft against the connected billing catalog, as Studio does. With approve: true, approves one Offer so the Funnel can publish; that needs a workspace owner or admin signed in through OAuth. Creates nothing in Stripe and changes no price.",
         inputSchema: {
           additionalProperties: false,
@@ -1597,6 +1634,119 @@ export function saasFunnelsMcpToolDefinitions({
         },
         name: "review_offer_terms",
         title: "Review Offer Terms",
+      },
+      {
+        annotations: {
+          destructiveHint: false,
+          idempotentHint: false,
+          openWorldHint: true,
+          readOnlyHint: false,
+        },
+        description:
+          "Replace a Funnel's Lead routes or Opportunity routes with the ones you send, as Studio's Send answers panel does. Read get_funnel_integrations first for destination_id values, event or stage choices and expected_revision. Leads: each route lists events (such as response_submitted or lead_created) and optionally from_steps. Opportunities: each route lists stages. An empty routes list stops sending. Routes send customer data to the merchant's own tools; connecting a new tool stays in Settings.",
+        inputSchema: {
+          additionalProperties: false,
+          properties: {
+            api_base_url: apiBaseUrlSchema,
+            expected_revision: { minimum: 0, type: "integer" },
+            funnel_id: { type: "string" },
+            kind: { enum: ["leads", "opportunities"], type: "string" },
+            routes: {
+              items: {
+                additionalProperties: false,
+                properties: {
+                  action_kind: { enum: ["sync", "external_asset", "signup_link"], type: "string" },
+                  asset_url: { type: "string" },
+                  destination_id: { type: "string" },
+                  environment: { enum: ["production", "test"], type: "string" },
+                  events: { items: { type: "string" }, type: "array" },
+                  from_steps: { items: { type: "string" }, type: "array" },
+                  provider_options: { type: "object" },
+                  purpose: { enum: ["lead_handoff", "lead_magnet_delivery", "referral.share_contact", "signup_recovery", "lifecycle_update"], type: "string" },
+                  stages: { items: { type: "string" }, type: "array" },
+                },
+                required: ["destination_id"],
+                type: "object",
+              },
+              type: "array",
+            },
+            state: { enum: ["active", "paused"], type: "string" },
+          },
+          required: ["funnel_id", "kind", "expected_revision", "routes"],
+          type: "object",
+        },
+        name: "save_funnel_routes",
+        title: "Save Funnel Routes",
+      },
+      {
+        annotations: {
+          destructiveHint: false,
+          idempotentHint: false,
+          openWorldHint: true,
+          readOnlyHint: false,
+        },
+        description:
+          "Turn Funnel answers on or off for one destination (Slack, HubSpot, Customer.io or a webhook), with destination_id and revision from get_funnel_integrations' answers_sent_to (revision null for one that has none yet). Whether written answers are included stays the merchant's choice in Studio.",
+        inputSchema: {
+          additionalProperties: false,
+          properties: {
+            api_base_url: apiBaseUrlSchema,
+            destination_id: { type: "string" },
+            enabled: { type: "boolean" },
+            environment: { enum: ["production", "test"], type: "string" },
+            expected_revision: { minimum: 0, type: ["integer", "null"] },
+            funnel_id: { type: "string" },
+          },
+          required: ["funnel_id", "destination_id", "enabled", "expected_revision"],
+          type: "object",
+        },
+        name: "set_answer_delivery",
+        title: "Set Answer Delivery",
+      },
+      {
+        annotations: {
+          destructiveHint: false,
+          idempotentHint: false,
+          openWorldHint: true,
+          readOnlyHint: false,
+        },
+        description:
+          "Send a test message to one of the Funnel's destinations, as Studio's Send test does. Customer.io and webhooks take a test here; other tools are tested from their Destination settings, and the reply says so.",
+        inputSchema: {
+          additionalProperties: false,
+          properties: {
+            api_base_url: apiBaseUrlSchema,
+            destination_id: { type: "string" },
+            funnel_id: { type: "string" },
+          },
+          required: ["funnel_id", "destination_id"],
+          type: "object",
+        },
+        name: "send_route_test",
+        title: "Send Route Test",
+      },
+      {
+        annotations: {
+          destructiveHint: false,
+          idempotentHint: true,
+          openWorldHint: true,
+          readOnlyHint: false,
+        },
+        description:
+          "Turn a Funnel's alerts on or off, as Funnel settings does: sales_ready (sales-ready lead alerts) or display_failure (when the Funnel can't display on a page). Alerts go to the workspace's alert tools listed in get_funnel_integrations.",
+        inputSchema: {
+          additionalProperties: false,
+          properties: {
+            api_base_url: apiBaseUrlSchema,
+            funnel_id: { type: "string" },
+            kind: { enum: ["sales_ready", "display_failure"], type: "string" },
+            on: { type: "boolean" },
+          },
+          required: ["funnel_id", "kind", "on"],
+          type: "object",
+        },
+        name: "set_funnel_alerts",
+        title: "Set Funnel Alerts",
       },
       {
         annotations: {
@@ -2466,7 +2616,12 @@ export async function callSaaSFunnelsMcpTool(
         await developerGet(`/api/developer-tools/funnels/${encodeURIComponent(funnelId)}/targeting`, args, options),
       );
     }
-    if (name === "set_funnel_targeting" || name === "import_funnel_image" || name === "review_offer_terms") {
+    if (
+      name === "set_funnel_targeting" ||
+      name === "import_funnel_image" ||
+      name === "create_image_upload" ||
+      name === "review_offer_terms"
+    ) {
       if (!options.allowFunnelWrites)
         throw new McpToolExecutionError("Funnel draft writes are disabled.", {
           enablement:
@@ -2476,6 +2631,13 @@ export async function callSaaSFunnelsMcpTool(
           required_scope: "funnels:author",
           schema_version: DEVELOPER_TOOLS_CONTRACT_SCHEMA_VERSION,
         });
+      if (name === "create_image_upload") {
+        const body: JsonObject = {};
+        for (const field of ["byte_length", "content_type"]) if (args[field] !== undefined) body[field] = args[field];
+        return result(
+          await developerPost("/api/developer-tools/funnels/images/uploads", args, body, options, "funnels:author"),
+        );
+      }
       if (name === "import_funnel_image") {
         const url = stringArg(args, "url");
         if (!url || !url.startsWith("https://") || url.length > 2048)
@@ -2497,6 +2659,47 @@ export async function callSaaSFunnelsMcpTool(
       return result(
         await developerPost(
           `/api/developer-tools/funnels/${encodeURIComponent(funnelId)}/${name === "set_funnel_targeting" ? "targeting" : "offer-terms"}`,
+          args,
+          body,
+          options,
+          "funnels:author",
+        ),
+      );
+    }
+    if (name === "save_funnel_routes" || name === "set_answer_delivery" || name === "send_route_test" || name === "set_funnel_alerts") {
+      if (!options.allowFunnelWrites)
+        throw new McpToolExecutionError("Funnel draft writes are disabled.", {
+          enablement:
+            "Start the MCP server with --enable-funnel-writes or SAASFUNNELS_MCP_ENABLE_FUNNEL_WRITES=true.",
+          error: "Funnel draft writes are disabled by default.",
+          ok: false,
+          required_scope: "funnels:author",
+          schema_version: DEVELOPER_TOOLS_CONTRACT_SCHEMA_VERSION,
+        });
+      const funnelId = uuidArg(args, "funnel_id", true);
+      const destinationField =
+        name === "save_funnel_routes" || name === "set_funnel_alerts" ? null : uuidArg(args, "destination_id", true);
+      const fields =
+        name === "save_funnel_routes"
+          ? ["expected_revision", "kind", "routes", "state"]
+          : name === "set_answer_delivery"
+            ? ["enabled", "environment", "expected_revision"]
+            : name === "set_funnel_alerts"
+              ? ["kind", "on"]
+              : [];
+      const body: JsonObject = destinationField ? { destination_id: destinationField } : {};
+      for (const field of fields) if (field in args && args[field] !== undefined) body[field] = args[field];
+      const resource =
+        name === "save_funnel_routes"
+          ? "integrations"
+          : name === "set_answer_delivery"
+            ? "integrations/answers"
+            : name === "set_funnel_alerts"
+              ? "integrations/alerts"
+              : "integrations/test";
+      return result(
+        await developerPost(
+          `/api/developer-tools/funnels/${encodeURIComponent(funnelId)}/${resource}`,
           args,
           body,
           options,
