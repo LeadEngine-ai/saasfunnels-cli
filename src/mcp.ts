@@ -92,6 +92,9 @@ export const saasFunnelsMcpToolCapabilityIds = {
   import_funnel_image: "funnel.draft.author",
   create_image_upload: "funnel.draft.author",
   review_offer_terms: "funnel.draft.author",
+  compose_offer: "funnel.draft.author",
+  set_up_payment: "funnel.draft.author",
+  update_brand_kit: "funnel.draft.author",
   save_funnel_routes: "funnel.draft.author",
   send_route_test: "funnel.draft.author",
   set_answer_delivery: "funnel.draft.author",
@@ -387,6 +390,7 @@ export const wholeDataToolNames = new Set([
   "get_funnel_integrations",
   "get_targeting_catalog",
   "get_funnel_targeting",
+  "compose_offer",
   "create_image_upload",
   "import_funnel_image",
   "list_funnel_images",
@@ -400,6 +404,8 @@ export const wholeDataToolNames = new Set([
   "set_answer_delivery",
   "set_funnel_alerts",
   "set_funnel_targeting",
+  "set_up_payment",
+  "update_brand_kit",
   "update_funnel_draft",
   "validate_funnel_draft",
 ]);
@@ -756,6 +762,7 @@ const hostedWorkspaceToolNames = new Set([
   "get_funnel_integrations",
   "get_targeting_catalog",
   "get_funnel_targeting",
+  "compose_offer",
   "create_image_upload",
   "import_funnel_image",
   "list_funnel_images",
@@ -771,7 +778,9 @@ const hostedWorkspaceToolNames = new Set([
   "set_answer_delivery",
   "set_funnel_alerts",
   "set_funnel_targeting",
+  "set_up_payment",
   "submit_funnel_entry_evidence",
+  "update_brand_kit",
   "update_funnel_draft",
   "validate_funnel_draft",
 ]);
@@ -1332,7 +1341,7 @@ export function saasFunnelsMcpToolDefinitions({
     {
       annotations: readOnly,
       description:
-        "The workspace brand kit every Funnel uses: colors, fonts, corner style and logos. The merchant changes it in Settings → Brand (settings_url).",
+        "The workspace brand kit every Funnel uses: colors, fonts, corner style and logos, with the revision update_brand_kit needs.",
       inputSchema: emptyLiveInputSchema(),
       name: "get_brand_kit",
       title: "Get Brand Kit",
@@ -1634,6 +1643,111 @@ export function saasFunnelsMcpToolDefinitions({
         },
         name: "review_offer_terms",
         title: "Review Offer Terms",
+      },
+      {
+        annotations: {
+          destructiveHint: false,
+          idempotentHint: false,
+          openWorldHint: true,
+          readOnlyHint: false,
+        },
+        description:
+          "Build an Offer on a step from the connected billing catalog, the way Studio's Offer tab does: one price, a Plan table (price_keys, two or more), or an order bump (order_bump: true on a payment element). Use plan, price and discount keys from get_offer_catalog. plan_target: chosen moves everyone to price_key's plan, next moves each plan to its next one, keep keeps each plan and applies the discount (a cancellation save). Needs a workspace owner or admin signed in through OAuth. Creates nothing in Stripe and changes no price; check the result with review_offer_terms. To offer a discount that doesn't exist yet, put a discountIntent on the Offer with update_funnel_draft (see get_funnel_design_reference topic discount), and the merchant creates it in Studio with one click.",
+        inputSchema: {
+          additionalProperties: false,
+          properties: {
+            agent_name: { description: "Your name as the merchant should see it, such as Claude Code.", type: "string" },
+            api_base_url: apiBaseUrlSchema,
+            batch_id: { type: "string" },
+            expected_draft_revision: { minimum: 0, type: "integer" },
+            funnel_id: { type: "string" },
+            step_key: { type: "string" },
+            variant_id: { type: "string" },
+            action_mode: { enum: ["embedded_server_action", "payment.existing_subscription_change", "payment.new_subscription", "payment.one_time_purchase"], type: "string" },
+            discount_key: { type: ["string", "null"] },
+            element_key: { description: "The offer element's key, or a payment element's key with order_bump: true.", type: "string" },
+            objective: { enum: ["fixed_price", "annual_conversion", "plan_upgrade", "plan_downgrade", "churn_save"], type: "string" },
+            order_bump: { type: "boolean" },
+            plan_keys: { items: { type: "string" }, type: "array" },
+            plan_target: { enum: ["chosen", "keep", "next"], type: "string" },
+            price_key: { type: "string" },
+            price_keys: { items: { type: "string" }, type: "array" },
+            role: { enum: ["primary", "upsell", "downsell"], type: "string" },
+          },
+          required: ["funnel_id", "expected_draft_revision", "step_key", "element_key", "price_key"],
+          type: "object",
+        },
+        name: "compose_offer",
+        title: "Compose Offer",
+      },
+      {
+        annotations: {
+          destructiveHint: false,
+          idempotentHint: false,
+          openWorldHint: true,
+          readOnlyHint: false,
+        },
+        description:
+          "Set up a Payment on a step, the way Studio's Payment setup does: pay_once or start_subscription charges price_key, save_payment_method saves a card, and recovery: true recovers a failed payment instead of selling anything. A new element_key adds the Payment to the step. Needs a workspace owner or admin signed in through OAuth. Creates nothing in Stripe; a payment action that isn't verified is refused with Studio's message.",
+        inputSchema: {
+          additionalProperties: false,
+          properties: {
+            agent_name: { description: "Your name as the merchant should see it, such as Claude Code.", type: "string" },
+            api_base_url: apiBaseUrlSchema,
+            batch_id: { type: "string" },
+            expected_draft_revision: { minimum: 0, type: "integer" },
+            funnel_id: { type: "string" },
+            step_key: { type: "string" },
+            variant_id: { type: "string" },
+            element_key: { type: "string" },
+            price_key: { type: "string" },
+            purpose: { enum: ["pay_once", "start_subscription", "save_payment_method"], type: "string" },
+            recovery: { type: "boolean" },
+          },
+          required: ["funnel_id", "expected_draft_revision", "step_key", "element_key", "purpose"],
+          type: "object",
+        },
+        name: "set_up_payment",
+        title: "Set Up Payment",
+      },
+      {
+        annotations: {
+          destructiveHint: false,
+          idempotentHint: false,
+          openWorldHint: true,
+          readOnlyHint: false,
+        },
+        description:
+          "Save the workspace brand kit, as Settings → Brand does: colors (hex such as #1F6FEB), fonts, corner style and logo. Send expected_revision from get_brand_kit; fields you leave out keep their saved value, and logo: null removes the logo. Logo images come from the image library (create_image_upload or import_funnel_image). It changes every Funnel that uses the brand, live ones too. Needs a workspace owner or admin, or an API key that can author Funnels; otherwise use propose_brand_kit.",
+        inputSchema: {
+          additionalProperties: false,
+          properties: {
+            accent_color: { type: "string" },
+            api_base_url: apiBaseUrlSchema,
+            body_font: { type: "string" },
+            corner_style: { enum: ["square", "soft", "rounded", "pill"], type: "string" },
+            expected_revision: { minimum: 0, type: "integer" },
+            heading_font: { type: "string" },
+            logo: {
+              additionalProperties: false,
+              properties: {
+                alt: { description: "What a screen reader says; empty when decorative.", type: "string" },
+                dark_alt: { type: "string" },
+                dark_asset_id: { type: "string" },
+                standard_asset_id: { type: "string" },
+              },
+              required: ["alt"],
+              type: ["object", "null"],
+            },
+            primary_color: { type: "string" },
+            surface_color: { type: "string" },
+            text_color: { type: "string" },
+          },
+          required: ["expected_revision"],
+          type: "object",
+        },
+        name: "update_brand_kit",
+        title: "Update Brand Kit",
       },
       {
         annotations: {
@@ -2059,6 +2173,7 @@ async function developerPost(
   body: JsonObject,
   options: SaaSFunnelsMcpOptions,
   requiredScope: string,
+  method: "POST" | "PUT" = "POST",
 ) {
   const key = envValue(options, SAASFUNNELS_ENV.apiKey);
   const authorization =
@@ -2080,7 +2195,7 @@ async function developerPost(
         authorization,
         "content-type": "application/json",
       },
-      method: "POST",
+      method,
     },
   );
   const responseBody = await parseResponseJson(response);
@@ -2564,6 +2679,33 @@ export async function callSaaSFunnelsMcpTool(
         options,
       );
       return renderToolResult(data);
+    }
+    if (name === "compose_offer" || name === "set_up_payment" || name === "update_brand_kit") {
+      if (!options.allowFunnelWrites)
+        throw new McpToolExecutionError("Funnel draft writes are disabled.", {
+          enablement:
+            "Start the MCP server with --enable-funnel-writes or SAASFUNNELS_MCP_ENABLE_FUNNEL_WRITES=true.",
+          error: "Funnel draft writes are disabled by default.",
+          ok: false,
+          required_scope: "funnels:author",
+          schema_version: DEVELOPER_TOOLS_CONTRACT_SCHEMA_VERSION,
+        });
+      if (name === "update_brand_kit") {
+        const body: JsonObject = {};
+        for (const field of ["accent_color", "body_font", "corner_style", "expected_revision", "heading_font", "logo", "primary_color", "surface_color", "text_color"])
+          if (field in args && args[field] !== undefined) body[field] = args[field];
+        return result(await developerPost("/api/developer-tools/funnels/brand-kit", args, body, options, "funnels:author", "PUT"));
+      }
+      const funnelId = uuidArg(args, "funnel_id", true);
+      const fields =
+        name === "compose_offer"
+          ? ["action_mode", "agent_name", "batch_id", "discount_key", "element_key", "expected_draft_revision", "objective", "order_bump", "plan_keys", "plan_target", "price_key", "price_keys", "role", "step_key", "variant_id"]
+          : ["agent_name", "batch_id", "element_key", "expected_draft_revision", "price_key", "purpose", "recovery", "step_key", "variant_id"];
+      const body: JsonObject = { kind: name === "compose_offer" ? "offer" : "payment" };
+      for (const field of fields) if (field in args && args[field] !== undefined) body[field] = args[field];
+      return result(
+        await developerPost(`/api/developer-tools/funnels/${encodeURIComponent(funnelId)}/offers`, args, body, options, "funnels:author"),
+      );
     }
     if (name === "propose_brand_kit") {
       const fields = ["accent_color", "body_font", "corner_style", "heading_font", "primary_color", "surface_color", "text_color"];

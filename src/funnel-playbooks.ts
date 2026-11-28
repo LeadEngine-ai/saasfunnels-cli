@@ -18,6 +18,8 @@ const rules = `Rules:
 - To change who sees a Funnel, when it opens, on which pages and how often, use get_funnel_targeting and set_funnel_targeting, with real keys from get_targeting_catalog.
 - get_brand_kit has the merchant's colors and fonts. To change the brand, use propose_brand_kit and give the merchant its approve_url. list_funnel_images lists their uploaded images, and import_funnel_image adds one from a public https address.
 - To send answers, Leads or Opportunity stages to the merchant's tools, read get_funnel_integrations, then use save_funnel_routes, set_answer_delivery or set_funnel_alerts, and confirm with send_route_test. Connecting a new tool stays in Settings.
+- To sell something, build the Offer with compose_offer (prices, Plan tables, order bumps) or a Payment step with set_up_payment, using keys from get_offer_catalog. A brand-new discount goes on the Offer as a discountIntent through update_funnel_draft, and the merchant creates it in Studio.
+- To change the workspace's colors, fonts or logo, use update_brand_kit (owners and admins), or propose_brand_kit to send the merchant a link.
 - After adding or changing an Offer, check what customers will see with review_offer_terms. Approving terms needs the merchant signed in as an owner or admin; otherwise they approve them in Studio's Offer tab. New discounts are created by the merchant in Studio.
 - If you made a draft only to try something, archive it with archive_funnel_draft when you're done.
 - For a single small edit you can also use apply_funnel_changes with commands from get_funnel_command_schema.

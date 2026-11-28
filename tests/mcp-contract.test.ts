@@ -90,6 +90,7 @@ describe("SaaSFunnels MCP server", () => {
       "apply_funnel_changes",
       "apply_funnel_entry",
       "archive_funnel_draft",
+      "compose_offer",
       "confirm_event_mapping",
       "create_funnel_draft",
       "create_image_upload",
@@ -102,7 +103,9 @@ describe("SaaSFunnels MCP server", () => {
       "set_answer_delivery",
       "set_funnel_alerts",
       "set_funnel_targeting",
+      "set_up_payment",
       "submit_funnel_entry_evidence",
+      "update_brand_kit",
       "update_funnel_draft",
     ]);
     /* Feature manifests stay key-only (features:write). */
@@ -310,6 +313,42 @@ describe("SaaSFunnels MCP server", () => {
     expect(calls[2]!.body).toEqual({ destination_id: destinationId });
     expect(calls[3]!.body).toEqual({ kind: "display_failure", on: true });
     expect(calls[4]!.body).toEqual({ byte_length: 2048, content_type: "image/png" });
+  });
+
+  it("sends Offer, Payment and brand kit changes to their routes (LEA-2282, LEA-2280)", async () => {
+    const funnelId = "22222222-2222-4222-8222-222222222222";
+    const calls: Array<{ body: unknown; method: string; url: string }> = [];
+    const fetchImpl = vi.fn(async (url: RequestInfo | URL, init?: RequestInit) => {
+      calls.push({ body: init?.body ? JSON.parse(String(init.body)) : null, method: init?.method ?? "GET", url: String(url) });
+      return response({ data: { ok: true }, ok: true });
+    }) as unknown as typeof fetch;
+    const options = {
+      allowFunnelWrites: true,
+      apiBaseUrlOverride: "https://app.saasfunnels.test",
+      authorizationHeader: "Bearer hosted-oauth",
+      fetch: fetchImpl,
+      hostedMode: true,
+    };
+    await callSaaSFunnelsMcpTool(
+      "compose_offer",
+      { element_key: "offer", expected_draft_revision: 3, funnel_id: funnelId, price_key: "price.grow", step_key: "offer", unknown: 1 },
+      options,
+    );
+    await callSaaSFunnelsMcpTool(
+      "set_up_payment",
+      { element_key: "pay", expected_draft_revision: 4, funnel_id: funnelId, purpose: "save_payment_method", step_key: "pay" },
+      options,
+    );
+    await callSaaSFunnelsMcpTool("update_brand_kit", { expected_revision: 2, primary_color: "#1F6FEB" }, options);
+    const base = "https://app.saasfunnels.test/api/developer-tools/funnels";
+    expect(calls.map(({ method, url }) => `${method} ${url}`)).toEqual([
+      `POST ${base}/${funnelId}/offers`,
+      `POST ${base}/${funnelId}/offers`,
+      `PUT ${base}/brand-kit`,
+    ]);
+    expect(calls[0]!.body).toEqual({ element_key: "offer", expected_draft_revision: 3, kind: "offer", price_key: "price.grow", step_key: "offer" });
+    expect(calls[1]!.body).toEqual({ element_key: "pay", expected_draft_revision: 4, kind: "payment", purpose: "save_payment_method", step_key: "pay" });
+    expect(calls[2]!.body).toEqual({ expected_revision: 2, primary_color: "#1F6FEB" });
   });
 
   it("rejects invalid Funnel inputs and local access before fetching", async () => {
