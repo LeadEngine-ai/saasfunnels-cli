@@ -1606,7 +1606,7 @@ export function saasFunnelsMcpToolDefinitions({
           readOnlyHint: false,
         },
         description:
-          "Get a one-time upload link for an image file you have locally, such as a screenshot (PNG, JPEG, WebP or AVIF, up to 10 MB). Send content_type and the file's exact byte_length, then PUT the file's bytes to upload.url with upload.headers (for example: curl -X PUT -H 'content-type: image/png' --data-binary @shot.png '<url>'). It's checked like a Studio upload; once list_funnel_images shows it, place it with place_with. For an image already online, use import_funnel_image.",
+          "Get a one-time upload link for an image file you have locally, such as a screenshot (PNG, JPEG, WebP or AVIF, up to 10 MB). Send content_type and the file's exact byte_length, then PUT the file's bytes to upload.url with every header in upload.headers, one -H per header (for example: curl -X PUT -H 'content-type: image/png' -H 'x-api-version: 13' -H '<each other header>: <value>' --data-binary @shot.png '<url>'). Leave any header out and the PUT still succeeds, but the image never reaches list_funnel_images. It's checked like a Studio upload; once list_funnel_images shows it, place it with place_with. For an image already online, use import_funnel_image.",
         inputSchema: {
           additionalProperties: false,
           properties: {
