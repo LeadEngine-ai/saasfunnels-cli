@@ -42,6 +42,12 @@ saasfunnels verify --json
 saasfunnels mcp serve
 ```
 
+### Funnels your app draws
+
+```bash
+saasfunnels funnels types <funnel_id> --out src/funnel-types.ts   # typed steps, answers and buttons
+```
+
 ### Plans and pricing
 
 ```bash
