@@ -1817,7 +1817,7 @@ export function saasFunnelsMcpToolDefinitions({
           readOnlyHint: false,
         },
         description:
-          "Replace a Funnel's Lead routes or Opportunity routes with the ones you send, as Studio's Send answers panel does. Read get_funnel_integrations first for destination_id values, event or stage choices and expected_revision. Leads: each route lists events (such as response_submitted or lead_created) and optionally from_steps. Opportunities: each route lists stages. An empty routes list stops sending. Routes send customer data to the merchant's own tools; connecting a new tool stays in Settings.",
+          "Replace a Funnel's Lead routes or Opportunity routes with the ones you send, as Studio's Send answers panel does. Read get_funnel_integrations first for destination_id values, event or stage choices and expected_revision. Leads: each route lists events (such as response_submitted or lead_created) and optionally from_steps. Opportunities: each route lists stages; to start a nurture when a signed-in person sees the Funnel, use stage viewed or viewed_no_action (saw it and didn't act during wait_seconds: 3600, 86400 or 259200), with how_often (once, every_30_days or every_view) and optionally from_steps. Add converted so the tool can stop its emails. An empty routes list stops sending. Routes send customer data to the merchant's own tools; connecting a new tool stays in Settings.",
         inputSchema: {
           additionalProperties: false,
           properties: {
@@ -1835,9 +1835,11 @@ export function saasFunnelsMcpToolDefinitions({
                   environment: { enum: ["production", "test"], type: "string" },
                   events: { items: { type: "string" }, type: "array" },
                   from_steps: { items: { type: "string" }, type: "array" },
+                  how_often: { enum: ["once", "every_30_days", "every_view"], type: "string" },
                   provider_options: { type: "object" },
                   purpose: { enum: ["lead_handoff", "lead_magnet_delivery", "referral.share_contact", "signup_recovery", "lifecycle_update"], type: "string" },
                   stages: { items: { type: "string" }, type: "array" },
+                  wait_seconds: { enum: [3600, 86400, 259200], type: "integer" },
                 },
                 required: ["destination_id"],
                 type: "object",
