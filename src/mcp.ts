@@ -1581,7 +1581,7 @@ export function saasFunnelsMcpToolDefinitions({
                 "{ way: click | page | event | leave | scroll | delay | idle | feature | lifecycle | server, seconds?, percent?, event_key?, button_key?, cancel_button?, lifecycle_event_key?, server_key? }.",
               type: "object",
             },
-            pages: { description: "{ show_on: paths, never_on: paths }. Website pages start with /.", type: "object" },
+            pages: { description: "{ show_on: pages, never_on: pages }. Website pages start with / or a site address such as https://example.com/pricing; a * matches every page under it. Names without a / are areas of your app.", type: "object" },
             priority: { type: "integer" },
             schedule: {
               description: "{ starts_at?, ends_at?, time_zone?, weekly?: [{ days: [1–7], from: \"09:00\", to: \"17:00\" }] }, or null to clear.",
