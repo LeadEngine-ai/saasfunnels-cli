@@ -340,7 +340,11 @@ describe("SaaSFunnels MCP server", () => {
       { element_key: "pay", expected_draft_revision: 4, funnel_id: funnelId, purpose: "save_payment_method", step_key: "pay" },
       options,
     );
-    await callSaaSFunnelsMcpTool("update_brand_kit", { expected_revision: 2, primary_color: "#1F6FEB" }, options);
+    await callSaaSFunnelsMcpTool(
+      "update_brand_kit",
+      { expected_revision: 2, primary_color: "#1F6FEB", style: { buttonSize: "large", spacing: "roomy" } },
+      options,
+    );
     const base = "https://app.saasfunnels.test/api/developer-tools/funnels";
     expect(calls.map(({ method, url }) => `${method} ${url}`)).toEqual([
       `POST ${base}/${funnelId}/offers`,
@@ -349,7 +353,7 @@ describe("SaaSFunnels MCP server", () => {
     ]);
     expect(calls[0]!.body).toEqual({ element_key: "offer", expected_draft_revision: 3, kind: "offer", price_key: "price.grow", step_key: "offer" });
     expect(calls[1]!.body).toEqual({ element_key: "pay", expected_draft_revision: 4, kind: "payment", purpose: "save_payment_method", step_key: "pay" });
-    expect(calls[2]!.body).toEqual({ expected_revision: 2, primary_color: "#1F6FEB" });
+    expect(calls[2]!.body).toEqual({ expected_revision: 2, primary_color: "#1F6FEB", style: { buttonSize: "large", spacing: "roomy" } });
   });
 
   it("asks the merchant to publish and reads the answer back (LEA-2284)", async () => {

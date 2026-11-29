@@ -715,6 +715,27 @@ export function readSaaSFunnelsMcpResource(
   throw new McpProtocolError(-32602, `Unknown resource "${uri}".`);
 }
 
+/* The brand kit's style (app LEA-2335): fixed choices for buttons, fields,
+   cards, spacing and text size that every Funnel draws with. */
+const brandStyleSchema = {
+  additionalProperties: false,
+  description:
+    "How every Funnel's buttons, fields, cards, spacing and text look. Send only the choices to change; get_brand_kit's options.style lists them.",
+  properties: {
+    bodySize: { enum: ["small", "medium", "large"], type: "string" },
+    buttonSize: { enum: ["small", "medium", "large"], type: "string" },
+    buttonWeight: { enum: ["medium", "semibold", "bold"], type: "string" },
+    cardBorder: { enum: ["show", "hide"], type: "string" },
+    cardShadow: { enum: ["none", "soft", "strong"], type: "string" },
+    fieldBorder: { enum: ["thin", "regular", "thick"], type: "string" },
+    fieldSize: { enum: ["small", "medium", "large"], type: "string" },
+    headingSize: { enum: ["small", "medium", "large"], type: "string" },
+    secondaryButton: { enum: ["outline", "filled"], type: "string" },
+    spacing: { enum: ["compact", "regular", "roomy"], type: "string" },
+  },
+  type: "object",
+} as const;
+
 const apiBaseUrlSchema = {
   description:
     "Optional SaaSFunnels app base URL. Prefer SAASFUNNELS_API_BASE_URL in MCP server env.",
@@ -1347,7 +1368,7 @@ export function saasFunnelsMcpToolDefinitions({
     {
       annotations: readOnly,
       description:
-        "The workspace brand kit every Funnel uses: colors, fonts, corner style and logos, with the revision update_brand_kit needs.",
+        "The workspace brand kit every Funnel uses: colors, fonts, corner style, logos and style (buttons, fields, cards, spacing, text size), with the revision update_brand_kit needs.",
       inputSchema: emptyLiveInputSchema(),
       name: "get_brand_kit",
       title: "Get Brand Kit",
@@ -1355,7 +1376,7 @@ export function saasFunnelsMcpToolDefinitions({
     {
       annotations: readOnly,
       description:
-        "Propose brand kit colors, fonts or corner style. Nothing changes: you get an approve_url where the merchant reviews and saves it in Settings → Brand, because it changes every Funnel, live ones too. Colors are hex such as #1F6FEB.",
+        "Propose brand kit colors, fonts, corner style or style (buttons, fields, cards, spacing, text size). Nothing changes: you get an approve_url where the merchant reviews and saves it in Settings → Brand, because it changes every Funnel, live ones too. Colors are hex such as #1F6FEB.",
       inputSchema: {
         additionalProperties: false,
         properties: {
@@ -1365,6 +1386,7 @@ export function saasFunnelsMcpToolDefinitions({
           corner_style: { enum: ["square", "soft", "rounded", "pill"], type: "string" },
           heading_font: { type: "string" },
           primary_color: { type: "string" },
+          style: brandStyleSchema,
           surface_color: { type: "string" },
           text_color: { type: "string" },
         },
@@ -1732,7 +1754,7 @@ export function saasFunnelsMcpToolDefinitions({
           readOnlyHint: false,
         },
         description:
-          "Save the workspace brand kit, as Settings → Brand does: colors (hex such as #1F6FEB), fonts, corner style and logo. Send expected_revision from get_brand_kit; fields you leave out keep their saved value, and logo: null removes the logo. Logo images come from the image library (create_image_upload or import_funnel_image). It changes every Funnel that uses the brand, live ones too. Needs a workspace owner or admin, or an API key that can author Funnels; otherwise use propose_brand_kit.",
+          "Save the workspace brand kit, as Settings → Brand does: colors (hex such as #1F6FEB), fonts, corner style, logo and style (buttons, fields, cards, spacing, text size). Send expected_revision from get_brand_kit; fields you leave out keep their saved value, and logo: null removes the logo. Logo images come from the image library (create_image_upload or import_funnel_image). It changes every Funnel that uses the brand, live ones too. Needs a workspace owner or admin, or an API key that can author Funnels; otherwise use propose_brand_kit.",
         inputSchema: {
           additionalProperties: false,
           properties: {
@@ -1754,6 +1776,7 @@ export function saasFunnelsMcpToolDefinitions({
               type: ["object", "null"],
             },
             primary_color: { type: "string" },
+            style: brandStyleSchema,
             surface_color: { type: "string" },
             text_color: { type: "string" },
           },
@@ -2729,7 +2752,7 @@ export async function callSaaSFunnelsMcpTool(
         });
       if (name === "update_brand_kit") {
         const body: JsonObject = {};
-        for (const field of ["accent_color", "body_font", "corner_style", "expected_revision", "heading_font", "logo", "primary_color", "surface_color", "text_color"])
+        for (const field of ["accent_color", "body_font", "corner_style", "expected_revision", "heading_font", "logo", "primary_color", "style", "surface_color", "text_color"])
           if (field in args && args[field] !== undefined) body[field] = args[field];
         return result(await developerPost("/api/developer-tools/funnels/brand-kit", args, body, options, "funnels:author", "PUT"));
       }
@@ -2753,11 +2776,13 @@ export async function callSaaSFunnelsMcpTool(
     }
     if (name === "propose_brand_kit") {
       const fields = ["accent_color", "body_font", "corner_style", "heading_font", "primary_color", "surface_color", "text_color"];
-      const body = Object.fromEntries(fields.flatMap((field) => {
+      const body: JsonObject = Object.fromEntries(fields.flatMap((field) => {
         const value = stringArg(args, field);
         return value ? [[field, value.slice(0, 40)]] : [];
       }));
-      if (!Object.keys(body).length) throw new McpProtocolError(-32602, "Send at least one color, font or corner_style.");
+      const style = args.style;
+      if (style && typeof style === "object" && !Array.isArray(style) && Object.keys(style).length) body.style = style as JsonObject;
+      if (!Object.keys(body).length) throw new McpProtocolError(-32602, "Send at least one color, font, corner_style or style choice.");
       return result(await developerPost("/api/developer-tools/funnels/brand-kit", args, body, options, "developer:read"));
     }
     if (name === "list_funnel_images") {
