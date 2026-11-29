@@ -42,6 +42,12 @@ saasfunnels verify --json
 saasfunnels mcp serve
 ```
 
+### Funnels your app draws
+
+```bash
+saasfunnels funnels types <funnel_id> --out src/funnel-types.ts   # typed steps, answers and buttons
+```
+
 ### Plans and pricing
 
 ```bash
@@ -62,7 +68,7 @@ approved set is reviewable.
 ### GitHub Action
 
 ```yaml
-- uses: LeadEngine-ai/saasfunnels-cli/action@v0.12.1
+- uses: LeadEngine-ai/saasfunnels-cli/action@v0.13.0
   with:
     api-key: ${{ secrets.SAASFUNNELS_API_KEY }}
     cli-version: 0.8.0 # pin it; a floating version rebaselines drift

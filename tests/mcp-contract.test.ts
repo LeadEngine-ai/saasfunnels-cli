@@ -95,6 +95,7 @@ describe("SaaSFunnels MCP server", () => {
       "create_funnel_draft",
       "create_image_upload",
       "import_funnel_image",
+      "request_publish",
       "review_offer_terms",
       "run_funnel_binding_test",
       "run_funnel_test",
@@ -351,6 +352,27 @@ describe("SaaSFunnels MCP server", () => {
     expect(calls[2]!.body).toEqual({ expected_revision: 2, primary_color: "#1F6FEB" });
   });
 
+  it("asks the merchant to publish and reads the answer back (LEA-2284)", async () => {
+    const funnelId = "22222222-2222-4222-8222-222222222222";
+    const calls: Array<{ body: unknown; method: string; url: string }> = [];
+    const fetchImpl = vi.fn(async (url: RequestInfo | URL, init?: RequestInit) => {
+      calls.push({ body: init?.body ? JSON.parse(String(init.body)) : null, method: init?.method ?? "GET", url: String(url) });
+      return response({ data: { ok: true }, ok: true });
+    }) as unknown as typeof fetch;
+    const options = {
+      allowFunnelWrites: true,
+      apiBaseUrlOverride: "https://app.saasfunnels.test",
+      authorizationHeader: "Bearer hosted-oauth",
+      fetch: fetchImpl,
+      hostedMode: true,
+    };
+    await callSaaSFunnelsMcpTool("request_publish", { agent_name: "Claude Code", funnel_id: funnelId, note: "Added a pricing step.", unknown: 1 }, options);
+    await callSaaSFunnelsMcpTool("get_publish_request", { funnel_id: funnelId }, options);
+    const base = `https://app.saasfunnels.test/api/developer-tools/funnels/${funnelId}/publish-request`;
+    expect(calls.map(({ method, url }) => `${method} ${url}`)).toEqual([`POST ${base}`, `GET ${base}`]);
+    expect(calls[0]!.body).toEqual({ agent_name: "Claude Code", note: "Added a pricing step." });
+  });
+
   it("rejects invalid Funnel inputs and local access before fetching", async () => {
     const fetchImpl = vi.fn(async () => response({ ok: true })) as unknown as typeof fetch;
     const hosted = { authorizationHeader: "Bearer hosted-oauth", fetch: fetchImpl, hostedMode: true };
@@ -521,6 +543,7 @@ describe("SaaSFunnels MCP server", () => {
       "propose_brand_kit",
       "list_funnel_images",
       "get_funnel_integrations",
+      "get_publish_request",
       "get_offer_catalog",
       "propose_allowed_site",
       "preview_feature_manifest",

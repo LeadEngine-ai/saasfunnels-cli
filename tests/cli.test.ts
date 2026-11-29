@@ -36,6 +36,44 @@ describe("SaaSFunnels CLI", () => {
     expect(config.api_base_url).toBe(expected);
   });
 
+  it("writes TypeScript types for a Funnel the app draws itself (LEA-2328)", async () => {
+    const cwd = await temporaryWorkspace();
+    const funnelId = "22222222-2222-4222-8222-222222222222";
+    const definition = {
+      steps: [
+        {
+          content: [
+            { key: "intro", kind: "text", text: "Before you go" },
+            {
+              fields: [
+                { key: "reason", kind: "single_select", options: [{ key: "price", label: "Price" }, { key: "missing", label: "Missing a feature" }], required: true },
+                { key: "details", kind: "long_text", required: false },
+              ],
+              key: "capture",
+              kind: "capture",
+            },
+          ],
+          key: "reason",
+          navigation: [{ key: "continue_reason" }],
+          title: "Why are you leaving?",
+        },
+        { content: [], key: "save_offer", navigation: [{ key: "accept" }, { key: "decline" }] },
+      ],
+    };
+    const fetcher = vi.fn(async () => Response.json({ data: { definition }, ok: true }));
+    const result = await runSaaSFunnelsCli(["funnels", "types", funnelId, "--out", "src/funnel-types.ts"], {
+      cwd, env: { SAASFUNNELS_API_KEY: "fixture" }, fetch: fetcher,
+    });
+    expect(result.exitCode).toBe(0);
+    expect(String((fetcher.mock.calls[0] as unknown as [string])[0])).toContain(`/api/developer-tools/funnels/${funnelId}/definition`);
+    const source = await readFile(join(cwd, "src/funnel-types.ts"), "utf8");
+    expect(source).toContain('export type FunnelStepKey = "reason" | "save_offer";');
+    expect(source).toContain('  "reason": "price" | "missing";');
+    expect(source).toContain('  "details"?: string;');
+    expect(source).toContain('export type SaveOfferNavigationKey = "accept" | "decline";');
+    expect((await runSaaSFunnelsCli(["funnels", "types", "nope"], { cwd })).exitCode).toBe(1);
+  });
+
   it.each([true, false])("reuses scoped workspace evidence without sending another catalog (current=%s)", async (currentRevision) => {
     const cwd = await temporaryWorkspace();
     const fetcher = vi.fn(async () => Response.json({ reused: true, currentRevision }));

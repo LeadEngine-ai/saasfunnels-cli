@@ -53,6 +53,7 @@ import {
 } from "./plan-sources.js";
 import { serveSaaSFunnelsMcp } from "./mcp.js";
 import { funnelPlaybookFile } from "./funnel-playbooks.js";
+import { funnelTypesSource } from "./funnel-types.js";
 
 type CliEnv = Record<string, string | undefined>;
 
@@ -227,6 +228,7 @@ Usage:
   ${SAASFUNNELS_CLI_NAME} doctor [--events] [--mappings] [--destinations] [--signals] [--json]
   ${SAASFUNNELS_CLI_NAME} readiness [--json]
   ${SAASFUNNELS_CLI_NAME} verify [--event <file>] [--catalog <file>] [--live] [--json]
+  ${SAASFUNNELS_CLI_NAME} funnels types <funnel_id> [--out <path>]
   ${SAASFUNNELS_CLI_NAME} mcp serve [--enable-funnel-writes] [--enable-send-test-event]
 
 Environment:
@@ -838,6 +840,29 @@ async function developerGet(
     throw new Error(message);
   }
   return body as { data?: Record<string, unknown>; ok?: boolean };
+}
+
+/* Types for a Funnel the app draws itself (LEA-2328). */
+async function commandFunnels(
+  args: string[],
+  flags: ParsedArgs["flags"],
+  options: SaaSFunnelsCliOptions,
+) {
+  const [subcommand, funnelId] = args;
+  if (subcommand !== "types" || !funnelId)
+    return result(1, "", `Usage: ${SAASFUNNELS_CLI_NAME} funnels types <funnel_id> [--out <path>]\n`);
+  if (!/^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(funnelId))
+    return result(1, "", "That isn't a Funnel ID. Copy it from the Funnel's Studio link.\n");
+  const body = await developerGet(`/api/developer-tools/funnels/${funnelId}/definition`, flags, options);
+  const payload = (body.data && typeof body.data === "object" ? body.data : body) as Record<string, unknown>;
+  const source = funnelTypesSource(payload.definition, funnelId);
+  const out = flagString(flags, "out");
+  if (!out) return result(0, source);
+  const target = resolve(cwd(options), out);
+  const fs = filesystem(options);
+  await fs.mkdir(dirname(target), { recursive: true });
+  await fs.writeFile(target, source, "utf8");
+  return result(0, `Wrote ${out}\n`);
 }
 
 async function commandDoctor(
@@ -1521,6 +1546,7 @@ export async function runSaaSFunnelsCli(
       return await commandReadiness(parsed.flags, options);
     if (command === "verify") return await commandVerify(parsed.flags, options);
     if (command === "mcp") return await commandMcp(args, parsed.flags, options);
+    if (command === "funnels") return await commandFunnels(args, parsed.flags, options);
     return result(2, "", `Unknown command "${command}".\n\n${usage()}`);
   } catch (error) {
     const message =
