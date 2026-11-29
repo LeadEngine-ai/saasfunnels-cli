@@ -68,7 +68,7 @@ approved set is reviewable.
 ### GitHub Action
 
 ```yaml
-- uses: LeadEngine-ai/saasfunnels-cli/action@v0.14.0
+- uses: LeadEngine-ai/saasfunnels-cli/action@v0.15.0
   with:
     api-key: ${{ secrets.SAASFUNNELS_API_KEY }}
     cli-version: 0.8.0 # pin it; a floating version rebaselines drift

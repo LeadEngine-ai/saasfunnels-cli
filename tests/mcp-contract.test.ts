@@ -289,6 +289,14 @@ describe("SaaSFunnels MCP server", () => {
       },
       options,
     );
+    const routesTool = hostedSaaSFunnelsMcpToolDefinitions().find((tool) => tool.name === "save_funnel_routes")!;
+    const routeItem = (
+      (routesTool.inputSchema as { properties: Record<string, unknown> }).properties.routes as {
+        items: { properties: Record<string, unknown> };
+      }
+    ).items;
+    expect(routeItem.properties.how_often).toEqual({ enum: ["once", "every_30_days", "every_view"], type: "string" });
+    expect(routeItem.properties.wait_seconds).toEqual({ enum: [3600, 86400, 259200], type: "integer" });
     await callSaaSFunnelsMcpTool(
       "set_answer_delivery",
       { destination_id: destinationId, enabled: true, expected_revision: null, funnel_id: funnelId },
