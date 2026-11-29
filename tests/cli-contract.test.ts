@@ -127,7 +127,8 @@ describe("SaaSFunnels CLI contract", () => {
     expect(help.exitCode).toBe(0);
     expect(help.stdout).toContain("SaaSFunnels CLI");
     expect(help.stdout).toContain("saasfunnels verify");
-    expect(help.stdout).toContain("SAASFUNNELS_MCP_ENABLE_FUNNEL_WRITES");
+    expect(help.stdout).not.toContain("ENABLE_FUNNEL_WRITES");
+    expect(help.stdout).not.toContain("--enable-funnel-writes");
     expect(help.stdout).not.toContain("Usage:\n  prevenue");
     expect(help.stdout).not.toContain("PREVENUE_");
     expect(verified.exitCode).toBe(0);

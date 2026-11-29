@@ -53,6 +53,12 @@ import {
 } from "./plan-sources.js";
 import { serveSaaSFunnelsMcp } from "./mcp.js";
 import { funnelPlaybookFile } from "./funnel-playbooks.js";
+import {
+  SAASFUNNELS_HOSTED_MCP_URL,
+  connectAgentMcp,
+  defaultAgentCommandRunner,
+  type AgentCommandRunner,
+} from "./agent-mcp.js";
 import { funnelTypesSource } from "./funnel-types.js";
 
 type CliEnv = Record<string, string | undefined>;
@@ -70,6 +76,8 @@ export type SaaSFunnelsCliOptions = {
   fs?: CliFileSystem;
   prompt?: (message: string) => Promise<string>;
   progress?: (message: string) => void;
+  /** Runs another program, such as `claude mcp add`; tests replace it. */
+  runCommand?: AgentCommandRunner;
   /** Test hooks for browser login. */
   openBrowser?: (url: string) => Promise<void>;
   sleep?: (ms: number) => Promise<void>;
@@ -110,7 +118,7 @@ const pathValuedKeys = new Set([
 ]);
 
 // Flags that never take a value, so `--json setup` keeps `setup` as a word.
-const booleanFlags = new Set(["json", "help", "version", "no-browser", "non-interactive", "resume", "send"]);
+const booleanFlags = new Set(["json", "help", "version", "no-browser", "no-mcp", "non-interactive", "resume", "send"]);
 
 function parseArgs(argv: string[]): ParsedArgs {
   const args: string[] = [];
@@ -211,7 +219,7 @@ Usage:
   ${SAASFUNNELS_CLI_NAME} setup [--resume] [--env-file <path>]
   ${SAASFUNNELS_CLI_NAME} setup run [--resume] [--send] [--non-interactive]
   ${SAASFUNNELS_CLI_NAME} init [--api-base-url <url>] [--force]
-  ${SAASFUNNELS_CLI_NAME} agent install --target codex|claude-code|cursor|markdown [--endpoint <url>]
+  ${SAASFUNNELS_CLI_NAME} agent install --target codex|claude-code|cursor|markdown [--endpoint <url>] [--no-mcp]
   ${SAASFUNNELS_CLI_NAME} events validate <file> [--source direct|posthog|segment] [--json]
   ${SAASFUNNELS_CLI_NAME} events sample [--source direct|posthog|segment] [--json]
   ${SAASFUNNELS_CLI_NAME} events send-test [--file <file>] [--json]
@@ -229,14 +237,13 @@ Usage:
   ${SAASFUNNELS_CLI_NAME} readiness [--json]
   ${SAASFUNNELS_CLI_NAME} verify [--event <file>] [--catalog <file>] [--live] [--json]
   ${SAASFUNNELS_CLI_NAME} funnels types <funnel_id> [--out <path>]
-  ${SAASFUNNELS_CLI_NAME} mcp serve [--enable-funnel-writes] [--enable-send-test-event]
+  ${SAASFUNNELS_CLI_NAME} mcp serve [--enable-send-test-event]
 
 Environment:
   SAASFUNNELS_API_KEY          developer:read key for doctor/readiness/live verify; overrides saasfunnels login
   SAASFUNNELS_INGEST_API_KEY   direct:write or events:write key for send-test
   SAASFUNNELS_FUNNELS_SERVER_KEY  Test server key for Feature decisions; never expose it to a browser
   SAASFUNNELS_API_BASE_URL     defaults to ${SAASFUNNELS_DEFAULT_API_BASE_URL}; override for localhost, previews, or rollback
-  SAASFUNNELS_MCP_ENABLE_FUNNEL_WRITES  set true to expose versioned Funnel draft write tools
 `;
 }
 
@@ -371,8 +378,20 @@ async function commandAgentInstall(
   await fs.mkdir(dirname(playbookTarget), { recursive: true });
   await fs.writeFile(playbookTarget, playbook.contents, "utf8");
 
+  /* Connect the hosted MCP server too (LEA-2320), unless --no-mcp. */
+  const mcp =
+    target === "markdown" || hasFlag(flags, "no-mcp")
+      ? null
+      : await connectAgentMcp({
+          cwd: cwd(options),
+          fs,
+          run: options.runCommand ?? defaultAgentCommandRunner,
+          target: target as "claude-code" | "codex" | "cursor",
+        });
+
   if (jsonMode(flags)) {
     return jsonResult(0, {
+      mcp,
       ok: true,
       playbook_path: playbook.path,
       target,
@@ -383,7 +402,7 @@ async function commandAgentInstall(
 
   return result(
     0,
-    `Installed ${artifact.label} handoff at ${targetPath}\nInstalled Funnel playbooks at ${playbook.path}\n`,
+    `Installed ${artifact.label} handoff at ${targetPath}\nInstalled Funnel playbooks at ${playbook.path}\n${mcp ? `${mcp.message}\n` : ""}`,
   );
 }
 
@@ -1132,7 +1151,7 @@ async function commandMcp(
     if (hasFlag(flags, "help")) {
       return result(
         0,
-        `Starts the ${SAASFUNNELS_PRODUCT_NAME} MCP server over stdio. Live reads use SAASFUNNELS_API_KEY; Funnel runtime Test challenges require --enable-funnel-tests; setup smoke sends require --enable-send-test-event and SAASFUNNELS_INGEST_API_KEY.\n`,
+        `Starts the ${SAASFUNNELS_PRODUCT_NAME} MCP server over stdio. Live reads use SAASFUNNELS_API_KEY; Funnel runtime Test challenges require --enable-funnel-tests; setup smoke sends require --enable-send-test-event and SAASFUNNELS_INGEST_API_KEY. It's read-only: to build Funnels, connect your agent to the hosted server at ${SAASFUNNELS_HOSTED_MCP_URL}.\n`,
       );
     }
     const cliEnv = env(options);
@@ -1140,6 +1159,8 @@ async function commandMcp(
       allowFunnelTests:
         hasFlag(flags, "enable-funnel-tests") ||
         envValue(options, SAASFUNNELS_ENV.mcpEnableFunnelTests) === "true",
+      /* Not in help or docs (LEA-2321): the local server is read-only for
+         merchants. The flag still works for internal testing. */
       allowFunnelWrites:
         hasFlag(flags, "enable-funnel-writes") ||
         envValue(options, SAASFUNNELS_ENV.mcpEnableFunnelWrites) === "true",

@@ -2651,7 +2651,7 @@ export async function callSaaSFunnelsMcpTool(
       if (!options.allowFunnelWrites) {
         throw new McpToolExecutionError("Setup writes are disabled.", {
           enablement:
-            "Start the MCP server with --enable-funnel-writes or SAASFUNNELS_MCP_ENABLE_FUNNEL_WRITES=true.",
+            "The local MCP server is read-only. Connect the hosted SaaSFunnels MCP server (https://app.saasfunnels.com/mcp) to change Funnels.",
           error: "Setup writes are disabled by default.",
           ok: false,
           schema_version: DEVELOPER_TOOLS_CONTRACT_SCHEMA_VERSION,
@@ -2746,7 +2746,7 @@ export async function callSaaSFunnelsMcpTool(
       if (!options.allowFunnelWrites)
         throw new McpToolExecutionError("Funnel draft writes are disabled.", {
           enablement:
-            "Start the MCP server with --enable-funnel-writes or SAASFUNNELS_MCP_ENABLE_FUNNEL_WRITES=true.",
+            "The local MCP server is read-only. Connect the hosted SaaSFunnels MCP server (https://app.saasfunnels.com/mcp) to change Funnels.",
           error: "Funnel draft writes are disabled by default.",
           ok: false,
           required_scope: "funnels:author",
@@ -2838,7 +2838,7 @@ export async function callSaaSFunnelsMcpTool(
       if (!options.allowFunnelWrites)
         throw new McpToolExecutionError("Funnel draft writes are disabled.", {
           enablement:
-            "Start the MCP server with --enable-funnel-writes or SAASFUNNELS_MCP_ENABLE_FUNNEL_WRITES=true.",
+            "The local MCP server is read-only. Connect the hosted SaaSFunnels MCP server (https://app.saasfunnels.com/mcp) to change Funnels.",
           error: "Funnel draft writes are disabled by default.",
           ok: false,
           required_scope: "funnels:author",
@@ -2883,7 +2883,7 @@ export async function callSaaSFunnelsMcpTool(
       if (!options.allowFunnelWrites)
         throw new McpToolExecutionError("Funnel draft writes are disabled.", {
           enablement:
-            "Start the MCP server with --enable-funnel-writes or SAASFUNNELS_MCP_ENABLE_FUNNEL_WRITES=true.",
+            "The local MCP server is read-only. Connect the hosted SaaSFunnels MCP server (https://app.saasfunnels.com/mcp) to change Funnels.",
           error: "Funnel draft writes are disabled by default.",
           ok: false,
           required_scope: "funnels:author",
@@ -2924,7 +2924,7 @@ export async function callSaaSFunnelsMcpTool(
       if (!options.allowFunnelWrites)
         throw new McpToolExecutionError("Funnel draft writes are disabled.", {
           enablement:
-            "Start the MCP server with --enable-funnel-writes or SAASFUNNELS_MCP_ENABLE_FUNNEL_WRITES=true.",
+            "The local MCP server is read-only. Connect the hosted SaaSFunnels MCP server (https://app.saasfunnels.com/mcp) to change Funnels.",
           error: "Funnel draft writes are disabled by default.",
           ok: false,
           required_scope: "funnels:author",
@@ -2986,7 +2986,7 @@ export async function callSaaSFunnelsMcpTool(
       if (!options.allowFunnelWrites) {
         throw new McpToolExecutionError("Funnel draft writes are disabled.", {
           enablement:
-            "Start the MCP server with --enable-funnel-writes or SAASFUNNELS_MCP_ENABLE_FUNNEL_WRITES=true.",
+            "The local MCP server is read-only. Connect the hosted SaaSFunnels MCP server (https://app.saasfunnels.com/mcp) to change Funnels.",
           error: "Funnel draft writes are disabled by default.",
           ok: false,
           required_scope: "funnels:author",
@@ -3077,7 +3077,7 @@ export async function callSaaSFunnelsMcpTool(
       if (!options.allowFunnelWrites) {
         throw new McpToolExecutionError("Funnel draft writes are disabled.", {
           enablement:
-            "Start the MCP server with --enable-funnel-writes or SAASFUNNELS_MCP_ENABLE_FUNNEL_WRITES=true.",
+            "The local MCP server is read-only. Connect the hosted SaaSFunnels MCP server (https://app.saasfunnels.com/mcp) to change Funnels.",
           error: "Funnel draft writes are disabled by default.",
           ok: false,
           required_scope: "funnels:author",
@@ -3119,7 +3119,7 @@ export async function callSaaSFunnelsMcpTool(
       if (!options.allowFunnelWrites) {
         throw new McpToolExecutionError("Funnel draft writes are disabled.", {
           enablement:
-            "Start the MCP server with --enable-funnel-writes or SAASFUNNELS_MCP_ENABLE_FUNNEL_WRITES=true.",
+            "The local MCP server is read-only. Connect the hosted SaaSFunnels MCP server (https://app.saasfunnels.com/mcp) to change Funnels.",
           error: "Funnel installation evidence writes are disabled by default.",
           ok: false,
           required_scope: "funnels:author",

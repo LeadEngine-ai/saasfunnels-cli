@@ -42,6 +42,22 @@ saasfunnels verify --json
 saasfunnels mcp serve
 ```
 
+### Connect your coding agent
+
+```bash
+npx saasfunnels agent install --target claude-code   # or codex, cursor, markdown
+```
+
+This writes the Funnel playbooks for your agent and connects it to the hosted SaaSFunnels MCP server at `https://app.saasfunnels.com/mcp`. You sign in with your SaaSFunnels account; there's no API key.
+
+- **Claude Code:** runs `claude mcp add --transport http saasfunnels https://app.saasfunnels.com/mcp` unless it's already added, or prints that command when `claude` isn't installed. Then run `/mcp` in Claude Code and sign in.
+- **Cursor:** adds the `saasfunnels` server to `.cursor/mcp.json` and keeps your other servers.
+- **Codex:** prints the steps to add the server in Codex's settings.
+
+Running it again is safe. Add `--no-mcp` to write only the playbooks.
+
+`saasfunnels mcp serve` runs a local, read-only MCP server with a Developer tools key. Agents build and edit Funnels on the hosted server.
+
 ### Funnels your app draws
 
 ```bash
@@ -68,7 +84,7 @@ approved set is reviewable.
 ### GitHub Action
 
 ```yaml
-- uses: LeadEngine-ai/saasfunnels-cli/action@v0.15.0
+- uses: LeadEngine-ai/saasfunnels-cli/action@v0.16.0
   with:
     api-key: ${{ secrets.SAASFUNNELS_API_KEY }}
     cli-version: 0.8.0 # pin it; a floating version rebaselines drift
