@@ -117,6 +117,7 @@ describe("Funnel playbooks and setup tools (LEA-2260, LEA-2263)", () => {
       "recover_failed_payments",
       "edit_funnel",
       "improve_funnel",
+      "build_custom_designed_funnel",
     ]);
     const prompt = await handleSaaSFunnelsMcpMessage({
       id: 2,
@@ -127,7 +128,7 @@ describe("Funnel playbooks and setup tools (LEA-2260, LEA-2263)", () => {
     const text = (prompt?.result as { messages: Array<{ content: { text: string } }> }).messages[0]!.content.text;
     expect(text).toContain("cancellation_save");
     expect(text).toContain("create_funnel_draft");
-    expect(text).toContain("Never try to publish");
+    expect(text).toContain("Never publish or delete");
     const missing = await handleSaaSFunnelsMcpMessage({
       id: 3,
       jsonrpc: "2.0",
