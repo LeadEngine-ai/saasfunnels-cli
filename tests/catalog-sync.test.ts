@@ -143,6 +143,15 @@ describe("saasfunnels catalog sync", () => {
     expect(kept.changes.some((change) => change.type === "set_prices")).toBe(false);
   });
 
+  it("renames a plan whose name changed in code", () => {
+    const plan = buildCatalogSyncPlan(
+      [{ features: { discounts: true, team_members: 5 }, key: "grow", name: "Grow", prices: [] }],
+      drift(),
+    );
+    expect(plan.changes[0]).toEqual({ type: "rename_plan", plan_key: "grow", name: "Grow" });
+    expect(plan.lines[0]).toBe("Traction: rename to Grow");
+  });
+
   it("adds Features the catalog doesn't have before setting them on plans", () => {
     const plan = buildCatalogSyncPlan(
       [{ features: { discounts: true, people_reached: 25000, team_members: 5 }, key: "grow", name: "Traction", prices: [] }],

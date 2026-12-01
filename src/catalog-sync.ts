@@ -136,6 +136,10 @@ export function buildCatalogSyncPlan(
     }
     matched.add(target.plan_key);
     const label = target.name;
+    if (plan.name !== target.name) {
+      changes.push({ type: "rename_plan", plan_key: target.plan_key, name: plan.name });
+      lines.push(`${target.name}: rename to ${plan.name}`);
+    }
     if (target.lifecycle === "legacy")
       notes.push(`${label}: Legacy in Catalog but still in your pricing code. Move it back to Current in Catalog if you sell it again.`);
 
