@@ -97,7 +97,7 @@ plan's prices as they are in Catalog. Saving needs a key with `funnels:author`.
 ### GitHub Action
 
 ```yaml
-- uses: LeadEngine-ai/saasfunnels-cli/action@v0.18.0
+- uses: LeadEngine-ai/saasfunnels-cli/action@v0.19.0
   with:
     api-key: ${{ secrets.SAASFUNNELS_API_KEY }}
     cli-version: 0.8.0 # pin it; a floating version rebaselines drift
