@@ -1100,3 +1100,30 @@ describe("SaaSFunnels MCP server", () => {
     expect(messages[1].result.tools[0].name).toBe("validate_event_payload");
   });
 });
+
+describe("compose_offer pause (LEA-2389)", () => {
+  it("sends pause lengths without a price", async () => {
+    const bodies: unknown[] = [];
+    const fetchImpl = vi.fn(async (_url: RequestInfo | URL, init?: RequestInit) => {
+      bodies.push(JSON.parse(String(init?.body)));
+      return response({ data: { ok: true }, ok: true });
+    }) as unknown as typeof fetch;
+    const options = {
+      allowFunnelWrites: true,
+      apiBaseUrlOverride: "https://app.saasfunnels.test",
+      authorizationHeader: "Bearer hosted-oauth",
+      fetch: fetchImpl,
+      hostedMode: true,
+    };
+    await callSaaSFunnelsMcpTool("compose_offer", {
+      element_key: "pause_offer", expected_draft_revision: 3, funnel_id: "22222222-2222-4222-8222-222222222222",
+      pause_days: [30, 60], price_key: "ignored", step_key: "pause_option",
+    }, options);
+    expect(bodies[0]).toEqual({ element_key: "pause_offer", expected_draft_revision: 3, kind: "pause", pause_days: [30, 60], step_key: "pause_option" });
+    const refused = await callSaaSFunnelsMcpTool("compose_offer", {
+      element_key: "offer", expected_draft_revision: 3, funnel_id: "22222222-2222-4222-8222-222222222222", step_key: "offer",
+    }, options);
+    expect(JSON.stringify(refused)).toContain("pause_days");
+    expect(fetchImpl).toHaveBeenCalledTimes(1);
+  });
+});
