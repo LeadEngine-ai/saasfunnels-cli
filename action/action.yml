@@ -33,6 +33,23 @@ inputs:
     description: Stripe integration the plan mapping evidence belongs to. Required when plan-sources is true.
     required: false
     default: ""
+  catalog-sync:
+    description: >-
+      Compare plans, prices, Features and limits in your pricing code with your
+      Catalog. A pull request shows the difference in its summary; the default
+      branch saves it as a Catalog draft for you to review and publish. Reads
+      the files statically and sends only the changes, never file contents.
+      Saving needs an api-key with the funnels:author scope.
+    required: false
+    default: "false"
+  catalog-sync-source:
+    description: Comma-separated pricing files for catalog-sync. Defaults to the files in .saasfunnels/plan-sources.json.
+    required: false
+    default: ""
+  catalog-sync-keep-prices:
+    description: Comma-separated plan keys whose prices catalog-sync leaves as they are in Catalog.
+    required: false
+    default: ""
 
 runs:
   using: composite
@@ -102,3 +119,26 @@ runs:
           --repository-revision "${GITHUB_REF_NAME}@${GITHUB_SHA}" \
           --api-base-url "${{ inputs.api-base-url }}" \
           --send
+
+    - name: Sync the Catalog with pricing in code
+      if: inputs.catalog-sync == 'true'
+      shell: bash
+      env:
+        SAASFUNNELS_API_KEY: ${{ inputs.api-key }}
+        CATALOG_SYNC_SOURCE: ${{ inputs.catalog-sync-source }}
+        CATALOG_SYNC_KEEP_PRICES: ${{ inputs.catalog-sync-keep-prices }}
+      run: |
+        set -euo pipefail
+        # A pull request only shows the difference; the default branch saves
+        # it as a draft. Nothing is ever published from here.
+        if [ "${GITHUB_EVENT_NAME}" = "pull_request" ]; then MODE=--dry-run; else MODE=--send; fi
+        ARGS=(catalog sync "${MODE}" --api-base-url "${{ inputs.api-base-url }}")
+        if [ -n "${CATALOG_SYNC_SOURCE}" ]; then ARGS+=(--source "${CATALOG_SYNC_SOURCE}"); fi
+        if [ -n "${CATALOG_SYNC_KEEP_PRICES}" ]; then ARGS+=(--keep-prices "${CATALOG_SYNC_KEEP_PRICES}"); fi
+        npx --yes "saasfunnels@${{ inputs.cli-version }}" "${ARGS[@]}" | tee "${RUNNER_TEMP}/catalog-sync.txt"
+        {
+          echo "### Catalog"
+          echo '```'
+          cat "${RUNNER_TEMP}/catalog-sync.txt"
+          echo '```'
+        } >> "${GITHUB_STEP_SUMMARY}"

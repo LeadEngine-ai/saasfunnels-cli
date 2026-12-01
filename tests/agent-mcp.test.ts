@@ -143,7 +143,7 @@ describe("Funnel playbooks name only hosted tools (LEA-2322)", () => {
       "how_often", "needs_feature_with_limit", "not_applied", "plan_map", "ready_to_publish", "request_key",
       "set_custom_css", "set_drawn_by_app", "studio_url", "template_key", "feature_key", "variant_key",
       "viewed_no_action", "workspace_id", "funnel_id", "cancellation_save", "failed_payment_recovery",
-      "settings_url", "set_experiment", "drop_off", "build_custom_designed_funnel",
+      "settings_url", "set_experiment", "drop_off", "build_custom_designed_funnel", "pause_days",
     ]);
     const unknown = [...named].filter((word) => !hosted.has(word) && !notTools.has(word));
     expect(unknown).toEqual([]);

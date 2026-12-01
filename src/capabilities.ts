@@ -1,6 +1,7 @@
 export type AgentCapabilityId =
   | "account.funnel_fit.simulate"
   | "account.strategy.read"
+  | "catalog.draft.author"
   | "developer.event.validate"
   | "developer.feature_manifest.validate"
   | "developer.handoff.generate"
@@ -59,6 +60,13 @@ const registry: Readonly<Record<AgentCapabilityId, Capability>> = Object.freeze(
   ),
   "account.strategy.read": capability("account.strategy.read", "read", [
     "in_app",
+    "hosted_mcp",
+  ]),
+  /* Catalog drafts only; publishing stays in Catalog (LEA-2382). */
+  "catalog.draft.author": capability("catalog.draft.author", "reversible_write", [
+    "local_cli",
+    "local_mcp",
+    "api_key",
     "hosted_mcp",
   ]),
   "developer.event.validate": capability("developer.event.validate", "validate", [

@@ -108,6 +108,9 @@ export const saasFunnelsMcpToolCapabilityIds = {
   get_install_status: "developer.workspace.read",
   get_launch_checklist: "funnel.draft.check",
   get_offer_catalog: "funnel.offers.read",
+  get_catalog_drift: "funnel.offers.read",
+  accept_stripe_changes: "catalog.draft.author",
+  propose_catalog_change: "catalog.draft.author",
   list_funnel_templates: "developer.workspace.read",
   validate_funnel_draft: "funnel.draft.check",
   generate_direct_api_handoff: "developer.handoff.generate",
@@ -377,7 +380,10 @@ const funnelSecretValuePattern =
   /\b((?:sk|rk|whsec)_(?:live|test)?_?[A-Za-z0-9]{8,}|pv_live_[A-Za-z0-9_-]{8,}|xox[baprs]-[A-Za-z0-9-]{8,}|gh[pousr]_[A-Za-z0-9]{20,})\b/g;
 
 export const wholeDataToolNames = new Set([
+  "accept_stripe_changes",
   "apply_funnel_changes",
+  "get_catalog_drift",
+  "propose_catalog_change",
   "create_funnel_draft",
   "get_funnel_command_schema",
   "get_funnel_definition",
@@ -753,6 +759,9 @@ function emptyLiveInputSchema() {
 }
 
 const hostedWorkspaceToolNames = new Set([
+  "accept_stripe_changes",
+  "get_catalog_drift",
+  "propose_catalog_change",
   "get_integration_health",
   "get_funnel_results",
   "get_funnel_state",
@@ -1434,6 +1443,14 @@ export function saasFunnelsMcpToolDefinitions({
     {
       annotations: readOnly,
       description:
+        "What's out of date in the catalog: plans whose Stripe Product, Price or discount changed since they were set up (old and current name), Stripe Prices no plan uses, and plan Features that no longer fit. Also returns the catalog itself (plans with their prices, lookup keys, add-ons and Feature values, and the Feature list), any draft waiting to be published, and the Catalog link. Fix drift with accept_stripe_changes and propose_catalog_change; the merchant publishes in Catalog.",
+      inputSchema: emptyLiveInputSchema(),
+      name: "get_catalog_drift",
+      title: "Get Catalog Drift",
+    },
+    {
+      annotations: readOnly,
+      description:
         "Check whether a site may load the SaaSFunnels snippet. If not, returns approve_url: a Settings link that opens the sites editor with the site added for a workspace admin to save. Nothing changes until they do.",
       inputSchema: {
         additionalProperties: false,
@@ -1688,7 +1705,7 @@ export function saasFunnelsMcpToolDefinitions({
           readOnlyHint: false,
         },
         description:
-          "Build an Offer on a step from the connected billing catalog, the way Studio's Offer tab does: one price, a Plan table (price_keys, two or more), or an order bump (order_bump: true on a payment element). Use plan, price and discount keys from get_offer_catalog. plan_target: chosen moves everyone to price_key's plan, next moves each plan to its next one, keep keeps each plan and applies the discount (a cancellation save). Needs a workspace owner or admin signed in through OAuth. Creates nothing in Stripe and changes no price; check the result with review_offer_terms. To offer a discount that doesn't exist yet, put a discountIntent on the Offer with update_funnel_draft (see get_funnel_design_reference topic discount), and the merchant creates it in Studio with one click.",
+          "Build an Offer on a step from the connected billing catalog, the way Studio's Offer tab does: one price, a Plan table (price_keys, two or more), or an order bump (order_bump: true on a payment element). Use plan, price and discount keys from get_offer_catalog. plan_target: chosen moves everyone to price_key's plan, next moves each plan to its next one, keep keeps each plan and applies the discount (a cancellation save). Needs a workspace owner or admin signed in through OAuth. For a pause instead, send pause_days (up to three of 30, 60 and 90) without price_key; each customer keeps their plan and picks a length. Creates nothing in Stripe and changes no price; check the result with review_offer_terms. To offer a discount that doesn't exist yet, put a discountIntent on the Offer with update_funnel_draft (see get_funnel_design_reference topic discount), and the merchant creates it in Studio with one click.",
         inputSchema: {
           additionalProperties: false,
           properties: {
@@ -1704,13 +1721,15 @@ export function saasFunnelsMcpToolDefinitions({
             element_key: { description: "The offer element's key, or a payment element's key with order_bump: true.", type: "string" },
             objective: { enum: ["fixed_price", "annual_conversion", "plan_upgrade", "plan_downgrade", "churn_save"], type: "string" },
             order_bump: { type: "boolean" },
+            pause_access: { description: "With pause_days: whether customers keep using the product while paused (unchanged) or lose access (suspended). Default unchanged.", enum: ["unchanged", "suspended"], type: "string" },
+            pause_days: { description: "A pause instead of a price: the lengths customers pick from.", items: { enum: [30, 60, 90], type: "integer" }, maxItems: 3, minItems: 1, type: "array", uniqueItems: true },
             plan_keys: { items: { type: "string" }, type: "array" },
             plan_target: { enum: ["chosen", "keep", "next"], type: "string" },
-            price_key: { type: "string" },
+            price_key: { description: "Required unless pause_days is set.", type: "string" },
             price_keys: { items: { type: "string" }, type: "array" },
             role: { enum: ["primary", "upsell", "downsell"], type: "string" },
           },
-          required: ["funnel_id", "expected_draft_revision", "step_key", "element_key", "price_key"],
+          required: ["funnel_id", "expected_draft_revision", "step_key", "element_key"],
           type: "object",
         },
         name: "compose_offer",
@@ -1987,6 +2006,90 @@ export function saasFunnelsMcpToolDefinitions({
         },
         name: "submit_feature_manifest",
         title: "Submit Feature Manifest",
+      },
+    );
+  }
+
+  if (allowFunnelWrites) {
+    const catalogWrite = {
+      destructiveHint: false,
+      idempotentHint: false,
+      openWorldHint: true,
+      readOnlyHint: false,
+    };
+    const priceRef = {
+      description:
+        "A Stripe Price's lookup key (such as saasfunnels_grow_monthly_v1) or its price_key from get_catalog_drift. null removes the plan's price for that cadence.",
+      type: ["string", "null"],
+    };
+    const prices = {
+      additionalProperties: false,
+      properties: { month: priceRef, year: priceRef },
+      type: "object",
+    };
+    tools.push(
+      {
+        annotations: catalogWrite,
+        description:
+          "Accept the current Stripe details for plans whose Stripe Product changed (a rename, for example), in one catalog draft, as Catalog's Review Stripe changes does. Leave out plan_keys for every changed plan. Plans whose Prices or discounts changed are listed back to fix with propose_catalog_change or in Catalog. Returns the draft's changes and the Catalog link; saves a draft only, the merchant publishes in Catalog. Needs a workspace owner or admin signed in through OAuth, or an API key with funnels:author.",
+        inputSchema: {
+          additionalProperties: false,
+          properties: {
+            api_base_url: apiBaseUrlSchema,
+            plan_keys: { items: { type: "string" }, maxItems: 200, type: "array" },
+          },
+          type: "object",
+        },
+        name: "accept_stripe_changes",
+        title: "Accept Stripe Changes",
+      },
+      {
+        annotations: catalogWrite,
+        description:
+          "Prepare catalog changes as one catalog draft. Each change has a type: set_prices (plan_key, prices: {month, year}); define_feature (feature_key, name, and limit: {unit, period} for a counted limit); set_features (plan_key, features: {feature_key: true | false | number | \"unlimited\" | null to clear}); archive_feature (feature_key); move_to_legacy (plan_key, replacement_plan_key or null); set_selling (plan_key, selling); rename_plan (plan_key, name); add_add_on (plan_key, add_on_key, name, prices: {month, year} from one Stripe Product); remove_add_on (plan_key, add_on_key). Use keys from get_catalog_drift. Saves a draft only: nothing is published and nothing changes in Stripe. Returns the draft's changes in plain words and the Catalog link to publish. Moving a plan to Legacy needs an owner or admin; otherwise an API key with funnels:author works.",
+        inputSchema: {
+          additionalProperties: false,
+          properties: {
+            api_base_url: apiBaseUrlSchema,
+            changes: {
+              items: {
+                additionalProperties: true,
+                properties: {
+                  add_on_key: { type: "string" },
+                  feature_key: { type: "string" },
+                  features: { type: "object" },
+                  limit: {
+                    additionalProperties: false,
+                    properties: {
+                      period: { enum: ["instantaneous", "billing_period", "calendar_month", "lifetime"], type: "string" },
+                      unit: { type: "string" },
+                    },
+                    required: ["unit"],
+                    type: "object",
+                  },
+                  name: { type: "string" },
+                  plan_key: { type: "string" },
+                  prices,
+                  replacement_plan_key: { type: ["string", "null"] },
+                  selling: { type: "boolean" },
+                  type: {
+                    enum: ["set_prices", "define_feature", "set_features", "archive_feature", "move_to_legacy", "set_selling", "rename_plan", "add_add_on", "remove_add_on"],
+                    type: "string",
+                  },
+                },
+                required: ["type"],
+                type: "object",
+              },
+              maxItems: 200,
+              minItems: 1,
+              type: "array",
+            },
+          },
+          required: ["changes"],
+          type: "object",
+        },
+        name: "propose_catalog_change",
+        title: "Propose Catalog Change",
       },
     );
   }
@@ -2702,6 +2805,33 @@ export async function callSaaSFunnelsMcpTool(
       return result(
         await developerGet("/api/developer-tools/offers", args, options),
       );
+    if (name === "get_catalog_drift")
+      return result(
+        await developerGet("/api/developer-tools/catalog/drift", args, options),
+      );
+    if (name === "accept_stripe_changes" || name === "propose_catalog_change") {
+      if (!options.allowFunnelWrites)
+        throw new McpToolExecutionError("Catalog drafts are disabled.", {
+          enablement:
+            "The local MCP server is read-only. Connect the hosted SaaSFunnels MCP server (https://app.saasfunnels.com/mcp), or run saasfunnels catalog sync.",
+          error: "Catalog drafts are disabled by default.",
+          ok: false,
+          required_scope: "funnels:author",
+          schema_version: DEVELOPER_TOOLS_CONTRACT_SCHEMA_VERSION,
+        });
+      if (name === "accept_stripe_changes") {
+        const body: JsonObject = {};
+        if (Array.isArray(args.plan_keys)) body.plan_keys = args.plan_keys;
+        return result(
+          await developerPost("/api/developer-tools/catalog/stripe-changes", args, body, options, "funnels:author"),
+        );
+      }
+      if (!Array.isArray(args.changes) || args.changes.length === 0)
+        throw new McpProtocolError(-32602, "changes must list at least one catalog change.");
+      return result(
+        await developerPost("/api/developer-tools/catalog/changes", args, { changes: args.changes }, options, "funnels:author"),
+      );
+    }
     if (name === "get_funnel_command_schema") {
       const type = stringArg(args, "type");
       if (type && !/^[a-z_]{1,60}$/.test(type)) {
@@ -2766,11 +2896,20 @@ export async function callSaaSFunnelsMcpTool(
           await developerPost(`/api/developer-tools/funnels/${encodeURIComponent(funnelId)}/publish-request`, args, body, options, "funnels:author"),
         );
       }
-      const fields =
-        name === "compose_offer"
+      /* A pause sets lengths, not a price (LEA-2389). */
+      const pause = name === "compose_offer" && Array.isArray(args.pause_days);
+      const fields = pause
+        ? ["agent_name", "batch_id", "element_key", "expected_draft_revision", "pause_access", "pause_days", "step_key", "variant_id"]
+        : name === "compose_offer"
           ? ["action_mode", "agent_name", "batch_id", "discount_key", "element_key", "expected_draft_revision", "objective", "order_bump", "plan_keys", "plan_target", "price_key", "price_keys", "role", "step_key", "variant_id"]
           : ["agent_name", "batch_id", "element_key", "expected_draft_revision", "price_key", "purpose", "recovery", "step_key", "variant_id"];
-      const body: JsonObject = { kind: name === "compose_offer" ? "offer" : "payment" };
+      if (name === "compose_offer" && !pause && typeof args.price_key !== "string")
+        throw new McpToolExecutionError("price_key is required.", {
+          error: "Send price_key for an Offer, or pause_days for a pause.",
+          ok: false,
+          schema_version: DEVELOPER_TOOLS_CONTRACT_SCHEMA_VERSION,
+        });
+      const body: JsonObject = { kind: pause ? "pause" : name === "compose_offer" ? "offer" : "payment" };
       for (const field of fields) if (field in args && args[field] !== undefined) body[field] = args[field];
       return result(
         await developerPost(`/api/developer-tools/funnels/${encodeURIComponent(funnelId)}/offers`, args, body, options, "funnels:author"),
