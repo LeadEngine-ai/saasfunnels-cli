@@ -87,6 +87,7 @@ describe("SaaSFunnels MCP server", () => {
         .map((tool) => tool.name)
         .sort(),
     ).toEqual([
+      "accept_stripe_changes",
       "apply_funnel_changes",
       "apply_funnel_entry",
       "archive_funnel_draft",
@@ -95,6 +96,7 @@ describe("SaaSFunnels MCP server", () => {
       "create_funnel_draft",
       "create_image_upload",
       "import_funnel_image",
+      "propose_catalog_change",
       "request_publish",
       "review_offer_terms",
       "run_funnel_binding_test",
@@ -557,6 +559,7 @@ describe("SaaSFunnels MCP server", () => {
       "get_funnel_integrations",
       "get_publish_request",
       "get_offer_catalog",
+      "get_catalog_drift",
       "propose_allowed_site",
       "preview_feature_manifest",
     ]);
