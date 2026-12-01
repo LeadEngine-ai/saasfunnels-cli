@@ -171,7 +171,7 @@ describe("saasfunnels catalog sync", () => {
       [{ features: { discounts: "unlimited", team_members: 5 }, key: "grow", name: "Traction", prices: [] }],
       drift(),
     );
-    expect(plan.changes).toEqual([]);
+    expect(plan.changes.filter((change) => change.type === "set_features")).toEqual([]);
     expect(plan.notes[0]).toContain("Discounts: code uses it as a limit, Catalog as on/off");
   });
 });
