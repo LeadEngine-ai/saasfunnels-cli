@@ -2046,7 +2046,7 @@ export function saasFunnelsMcpToolDefinitions({
       {
         annotations: catalogWrite,
         description:
-          "Prepare catalog changes as one catalog draft. Each change has a type: set_prices (plan_key, prices: {month, year}); define_feature (feature_key, name, and limit: {unit, period} for a counted limit); set_features (plan_key, features: {feature_key: true | false | number | \"unlimited\" | null to clear}); archive_feature (feature_key); move_to_legacy (plan_key, replacement_plan_key or null); set_selling (plan_key, selling); rename_plan (plan_key, name); add_add_on (plan_key, add_on_key, name, prices: {month, year} from one Stripe Product); remove_add_on (plan_key, add_on_key). Use keys from get_catalog_drift. Saves a draft only: nothing is published and nothing changes in Stripe. Returns the draft's changes in plain words and the Catalog link to publish. Moving a plan to Legacy needs an owner or admin; otherwise an API key with funnels:author works.",
+          "Prepare catalog changes as one catalog draft. Each change has a type: set_prices (plan_key, prices: {month, year}); define_feature (feature_key, name, and limit: {unit, period} for a counted limit); set_features (plan_key, features: {feature_key: true | false | number | \"unlimited\" | null to clear}); archive_feature (feature_key); move_to_legacy (plan_key, replacement_plan_key or null); set_selling (plan_key, selling); rename_plan (plan_key, name); set_customer_prices (plan_key, prices: price keys or lookup keys of other Prices on the plan's Stripe Product that existing customers pay, such as a founding price; they get the plan's Offers but aren't sold; [] clears them); add_add_on (plan_key, add_on_key, name, prices: {month, year} from one Stripe Product); remove_add_on (plan_key, add_on_key). Use keys from get_catalog_drift. Saves a draft only: nothing is published and nothing changes in Stripe. Returns the draft's changes in plain words and the Catalog link to publish. Moving a plan to Legacy needs an owner or admin; otherwise an API key with funnels:author works.",
         inputSchema: {
           additionalProperties: false,
           properties: {
@@ -2069,11 +2069,14 @@ export function saasFunnelsMcpToolDefinitions({
                   },
                   name: { type: "string" },
                   plan_key: { type: "string" },
-                  prices,
+                  prices: {
+                    anyOf: [prices, { items: { type: "string" }, maxItems: 20, type: "array" }],
+                    description: "set_prices and add_add_on: {month, year}. set_customer_prices: a list of price keys or lookup keys.",
+                  },
                   replacement_plan_key: { type: ["string", "null"] },
                   selling: { type: "boolean" },
                   type: {
-                    enum: ["set_prices", "define_feature", "set_features", "archive_feature", "move_to_legacy", "set_selling", "rename_plan", "add_add_on", "remove_add_on"],
+                    enum: ["set_prices", "define_feature", "set_features", "archive_feature", "move_to_legacy", "set_selling", "rename_plan", "set_customer_prices", "add_add_on", "remove_add_on"],
                     type: "string",
                   },
                 },

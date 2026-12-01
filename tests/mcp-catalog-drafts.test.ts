@@ -56,3 +56,21 @@ describe("catalog draft tools (LEA-2382)", () => {
     ]);
   });
 });
+
+describe("customer prices (LEA-2388)", () => {
+  it("passes set_customer_prices through as a list", async () => {
+    const calls: Array<{ body?: unknown }> = [];
+    const fetchImpl = vi.fn(async (_url: string | URL, init?: RequestInit) => {
+      calls.push({ body: init?.body ? JSON.parse(String(init.body)) : undefined });
+      return Response.json({ data: { ok: true }, ok: true });
+    }) as unknown as typeof fetch;
+    await callSaaSFunnelsMcpTool(
+      "propose_catalog_change",
+      { changes: [{ type: "set_customer_prices", plan_key: "grow", prices: ["saasfunnels_grow_monthly_v1"] }] },
+      { allowFunnelWrites: true, apiBaseUrlOverride: "https://app.saasfunnels.test", env: { SAASFUNNELS_API_KEY: "k" }, fetch: fetchImpl },
+    );
+    expect(calls[0]!.body).toEqual({
+      changes: [{ plan_key: "grow", prices: ["saasfunnels_grow_monthly_v1"], type: "set_customer_prices" }],
+    });
+  });
+});
