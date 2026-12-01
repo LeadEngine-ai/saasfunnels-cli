@@ -81,10 +81,23 @@ and `plans handoff --send` is run. The CLI extracts normalized mapping evidence
 locally; source contents stay on your machine. Commit the approval file so the
 approved set is reviewable.
 
+### Catalog from pricing code
+
+```bash
+saasfunnels catalog sync --source lib/pricing.ts --dry-run   # print the difference
+saasfunnels catalog sync --source lib/pricing.ts --send      # save it as a Catalog draft
+```
+
+`catalog sync` reads pricing files statically (no code runs), compares plans,
+prices (by Stripe lookup key), Features and limits with the Catalog, and saves
+the difference as a draft through the same tools the hosted MCP uses. It never
+publishes and never sends file contents. `--keep-prices <plan keys>` leaves a
+plan's prices as they are in Catalog. Saving needs a key with `funnels:author`.
+
 ### GitHub Action
 
 ```yaml
-- uses: LeadEngine-ai/saasfunnels-cli/action@v0.16.0
+- uses: LeadEngine-ai/saasfunnels-cli/action@v0.17.0
   with:
     api-key: ${{ secrets.SAASFUNNELS_API_KEY }}
     cli-version: 0.8.0 # pin it; a floating version rebaselines drift
