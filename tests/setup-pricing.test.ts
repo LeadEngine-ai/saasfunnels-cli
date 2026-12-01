@@ -1,4 +1,4 @@
-import { expect, it } from "vitest";
+import { describe, expect, it } from "vitest";
 import {
   extractSetupPricing,
   PricingExtractionError,
@@ -109,3 +109,20 @@ it.each([
       );
   },
 );
+
+describe("free plans and null literals (LEA-2383)", () => {
+  it("reads a free plan whose price has no Stripe lookup key", () => {
+    const plans = extractSetupPricing(
+      `export const billingCatalog = [
+        { id: "free", name: "Free", capabilities: { exports: false }, prices: { month: { lookupKey: null, unitAmount: 0 } } },
+        { id: "pro", name: "Pro", capabilities: { exports: true }, prices: { month: { lookupKey: "pro_monthly", unitAmount: 49 } } },
+      ] as const;`,
+      "typescript",
+      [{ id: "price_pro", lookupKey: "pro_monthly" }],
+    );
+    expect(plans.map((plan) => [plan.key, plan.prices])).toEqual([
+      ["free", []],
+      ["pro", [{ key: "price_pro" }]],
+    ]);
+  });
+});

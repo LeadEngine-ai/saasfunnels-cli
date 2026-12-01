@@ -9,7 +9,8 @@ import {
   saveKeyToEnvFile,
 } from "./login.js";
 import { dirname, join, resolve } from "node:path";
-import { extractSetupPricing } from "./setup-pricing.js";
+import { extractSetupPricing, PricingExtractionError } from "./setup-pricing.js";
+import { buildCatalogSyncPlan, catalogPricesFromDrift, type CatalogDrift } from "./catalog-sync.js";
 import { runGuidedSetup, submitApprovedSetupPlans, safeRepositoryKey } from "./setup-run.js";
 import { mkdir, readFile, writeFile } from "node:fs/promises";
 import {
@@ -118,7 +119,7 @@ const pathValuedKeys = new Set([
 ]);
 
 // Flags that never take a value, so `--json setup` keeps `setup` as a word.
-const booleanFlags = new Set(["json", "help", "version", "no-browser", "no-mcp", "non-interactive", "resume", "send"]);
+const booleanFlags = new Set(["json", "help", "version", "no-browser", "no-mcp", "non-interactive", "resume", "send", "dry-run"]);
 
 function parseArgs(argv: string[]): ParsedArgs {
   const args: string[] = [];
@@ -232,6 +233,7 @@ Usage:
   ${SAASFUNNELS_CLI_NAME} plans handoff --repository-key <key> --repository-revision <rev> --integration-id <uuid> [--send] [--json]
   ${SAASFUNNELS_CLI_NAME} catalog discover [feature setup options]
   ${SAASFUNNELS_CLI_NAME} catalog validate [file] [--json]
+  ${SAASFUNNELS_CLI_NAME} catalog sync [--source <paths>] [--keep-prices <plan keys>] [--dry-run] [--send] [--json]
   ${SAASFUNNELS_CLI_NAME} catalog diff [feature setup options]
   ${SAASFUNNELS_CLI_NAME} doctor [--events] [--mappings] [--destinations] [--signals] [--json]
   ${SAASFUNNELS_CLI_NAME} readiness [--json]
@@ -680,6 +682,93 @@ async function commandFeatures(
   );
 }
 
+/* Catalog sync (LEA-2383): pricing in code → a catalog draft. Reads the
+   approved plan sources (or --source) with the static reader; only the
+   resulting plan, price and Feature changes are sent, never file contents. */
+async function commandCatalogSync(
+  flags: ParsedArgs["flags"],
+  options: SaaSFunnelsCliOptions,
+) {
+  const json = jsonMode(flags);
+  const sourceFlag = flagList(flags, "source");
+  const files = sourceFlag.length ? sourceFlag : await readApprovedPlanSources(cwd(options));
+  if (!files.length)
+    return result(
+      2,
+      "",
+      `No pricing files to read. Pass --source lib/pricing.ts, or run "${SAASFUNNELS_CLI_NAME} plans discover --apply" and commit ${planSourceApprovalPath}.\n`,
+    );
+  const key = envValue(options, SAASFUNNELS_ENV.apiKey);
+  if (!key)
+    return result(2, "", "Missing SAASFUNNELS_API_KEY. Run saasfunnels login, or set a key with developer:read (and funnels:author to save a draft).\n");
+  let inputs: Awaited<ReturnType<typeof buildPlanMappingHandoff>>["inputs"];
+  try {
+    ({ inputs } = await buildPlanMappingHandoff({ cwd: cwd(options), files }));
+  } catch (error) {
+    return result(2, "", `${error instanceof Error ? error.message : "Pricing files couldn't be read."}\n`);
+  }
+  const base = apiBaseUrl(options, flags);
+  const request = async (path: string, init?: RequestInit) => {
+    const response = await (options.fetch ?? fetch)(`${base}${path}`, {
+      ...init,
+      headers: { authorization: `Bearer ${key}`, ...(init?.body ? { "content-type": "application/json" } : {}) },
+    });
+    const body = (await response.json().catch(() => ({}))) as { data?: Record<string, unknown>; error?: string; ok?: boolean } & Record<string, unknown>;
+    return { body, ok: response.ok && body.ok !== false, status: response.status };
+  };
+  const read = await request("/api/developer-tools/catalog/drift");
+  if (!read.ok || !read.body.data)
+    return result(1, "", `The catalog couldn't be read: ${read.body.error ?? `HTTP ${read.status}`}\n`);
+  const drift = read.body.data as unknown as CatalogDrift;
+  let codePlans;
+  try {
+    const catalogPrices = catalogPricesFromDrift(drift);
+    codePlans = inputs.flatMap((entry) => extractSetupPricing(entry.content, entry.kind, catalogPrices));
+  } catch (error) {
+    return result(
+      1,
+      "",
+      `${error instanceof PricingExtractionError ? error.message : "Pricing couldn't be read."} Nothing was sent.\n`,
+    );
+  }
+  const plan = buildCatalogSyncPlan(codePlans, drift, { keepPrices: flagList(flags, "keep-prices") });
+  const summary = [
+    plan.lines.length ? `Changes from ${files.join(", ")}:\n${plan.lines.map((line) => `  ${line}`).join("\n")}` : "Catalog matches your pricing code.",
+    plan.notes.length ? `\nNot changed:\n${plan.notes.map((note) => `  ${note}`).join("\n")}` : "",
+  ].join("\n");
+  const report = (saved: boolean, extra: Record<string, unknown> = {}, text = "") =>
+    json
+      ? jsonResult(0, { catalog_url: drift.catalog_url, changes: plan.changes, lines: plan.lines, notes: plan.notes, ok: true, saved, ...extra })
+      : result(0, `${summary}\n${text}`);
+  if (!plan.changes.length) return report(false);
+  if (hasFlag(flags, "dry-run")) return report(false, {}, "\nDry run: nothing was saved.\n");
+  let approved = hasFlag(flags, "send");
+  if (!approved && options.prompt && !json) {
+    const answer = await options.prompt(`${summary}\n\nSave these changes as a catalog draft? Nothing is published. [y/N] `);
+    approved = /^y(?:es)?$/i.test(answer.trim());
+    if (!approved) return result(2, "", "Nothing was saved.\n");
+  }
+  if (!approved) return report(false, {}, "\nAdd --send to save them as a catalog draft. Nothing is published.\n");
+  const write = await request("/api/developer-tools/catalog/changes", {
+    body: JSON.stringify({ changes: plan.changes }),
+    method: "POST",
+  });
+  if (!write.ok) {
+    const blockers = Array.isArray(write.body.blockers)
+      ? (write.body.blockers as Array<{ message?: string }>).map((blocker) => `  ${blocker.message}`).join("\n")
+      : "";
+    return json
+      ? jsonResult(1, { error: write.body.error, blockers: write.body.blockers, ok: false })
+      : result(1, "", `The catalog draft wasn't saved: ${write.body.error ?? `HTTP ${write.status}`}\n${blockers ? `${blockers}\n` : ""}`);
+  }
+  const saved = (write.body.data ?? {}) as { catalog_url?: string; changes?: string[] };
+  return report(
+    true,
+    { draft_changes: saved.changes ?? [] },
+    `\nCatalog draft waiting. Review and publish it in Catalog: ${saved.catalog_url ?? drift.catalog_url}\n`,
+  );
+}
+
 async function commandCatalog(
   args: string[],
   flags: ParsedArgs["flags"],
@@ -687,6 +776,7 @@ async function commandCatalog(
 ) {
   const action = args[0];
   if (action === "discover") return commandFeaturesSetup(flags, options);
+  if (action === "sync") return commandCatalogSync(flags, options);
   if (action === "diff") {
     const diffFlags = { ...flags };
     if (!flagString(diffFlags, "accept")) diffFlags.accept = "all";
@@ -711,7 +801,7 @@ async function commandCatalog(
   return result(
     2,
     "",
-    `Usage: ${SAASFUNNELS_CLI_NAME} catalog discover|validate|diff\n`,
+    `Usage: ${SAASFUNNELS_CLI_NAME} catalog discover|validate|diff|sync\n`,
   );
 }
 

@@ -167,6 +167,7 @@ function declarations(source: string, featuresOnly = false): unknown[] {
     if (ts.isNumericLiteral(node)) return Number(node.text.replaceAll("_", ""));
     if (node.kind === ts.SyntaxKind.TrueKeyword) return true;
     if (node.kind === ts.SyntaxKind.FalseKeyword) return false;
+    if (node.kind === ts.SyntaxKind.NullKeyword) return null;
     if (ts.isIdentifier(node)) {
       if (locals.has(node.text)) return locals.get(node.text);
       if (values.has(node.text)) return next(values.get(node.text)!);
@@ -375,7 +376,18 @@ export function extractSetupPricing(
           : (row.stripePriceId ?? row.priceId)
             ? [{ key: row.stripePriceId ?? row.priceId }]
             : [];
-      const prices = (options.featuresOnly ? [] : rawPrices).map((value) => {
+      // A price declared with lookupKey: null and no Stripe id (a free plan's
+      // $0) has no Stripe Price to match, so it isn't one.
+      const stripePrices = rawPrices.filter((value) => {
+        const price = object(value);
+        return !(
+          price &&
+          (price.lookupKey === null || price.lookup_key === null) &&
+          price.key === undefined &&
+          price.stripePriceId === undefined
+        );
+      });
+      const prices = (options.featuresOnly ? [] : stripePrices).map((value) => {
         const price =
           typeof value === "string"
             ? value
