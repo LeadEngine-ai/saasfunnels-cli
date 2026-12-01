@@ -100,12 +100,17 @@ export function buildCatalogSyncPlan(
   const definitions = new Map(drift.catalog.features.map((feature) => [feature.feature_key, feature]));
   const codeFeatures = new Map<string, boolean | number | "unlimited">();
   for (const plan of code) for (const [key, value] of Object.entries(plan.features)) if (!codeFeatures.has(key)) codeFeatures.set(key, value);
+  /* A Feature that's on/off in one and a limit in the other is left for a
+     person: its values can't be set until its type matches. */
+  const mismatched = new Set<string>();
   for (const [key, sample] of [...codeFeatures].sort(([left], [right]) => left.localeCompare(right))) {
     const limit = typeof sample !== "boolean";
     const existing = definitions.get(key);
     if (existing && !existing.archived) {
-      if ((existing.kind === "limit") !== limit)
+      if ((existing.kind === "limit") !== limit) {
+        mismatched.add(key);
         notes.push(`${existing.name}: code uses it as ${limit ? "a limit" : "on/off"}, Catalog as ${existing.kind === "limit" ? "a limit" : "on/off"}. Change it in Catalog.`);
+      }
       continue;
     }
     const name = existing?.name ?? featureName(key);
@@ -169,7 +174,7 @@ export function buildCatalogSyncPlan(
 
     const features: Record<string, boolean | number | "unlimited"> = {};
     for (const [key, value] of Object.entries(plan.features)) {
-      if (target.features[key] === value) continue;
+      if (mismatched.has(key) || target.features[key] === value) continue;
       features[key] = value;
       lines.push(`${label}: ${definitions.get(key)?.name ?? featureName(key)} ${valueText(target.features[key])} → ${valueText(value)}`);
     }

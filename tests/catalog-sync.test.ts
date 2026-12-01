@@ -165,4 +165,13 @@ describe("saasfunnels catalog sync", () => {
     });
     expect(plan.lines).toContain("Traction: People reached not set → 25000");
   });
+
+  it("leaves a Feature alone when code and Catalog disagree on its type", () => {
+    const plan = buildCatalogSyncPlan(
+      [{ features: { discounts: "unlimited", team_members: 5 }, key: "grow", name: "Traction", prices: [] }],
+      drift(),
+    );
+    expect(plan.changes).toEqual([]);
+    expect(plan.notes[0]).toContain("Discounts: code uses it as a limit, Catalog as on/off");
+  });
 });
