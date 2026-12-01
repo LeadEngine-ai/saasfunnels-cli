@@ -1688,7 +1688,7 @@ export function saasFunnelsMcpToolDefinitions({
           readOnlyHint: false,
         },
         description:
-          "Build an Offer on a step from the connected billing catalog, the way Studio's Offer tab does: one price, a Plan table (price_keys, two or more), or an order bump (order_bump: true on a payment element). Use plan, price and discount keys from get_offer_catalog. plan_target: chosen moves everyone to price_key's plan, next moves each plan to its next one, keep keeps each plan and applies the discount (a cancellation save). Needs a workspace owner or admin signed in through OAuth. Creates nothing in Stripe and changes no price; check the result with review_offer_terms. To offer a discount that doesn't exist yet, put a discountIntent on the Offer with update_funnel_draft (see get_funnel_design_reference topic discount), and the merchant creates it in Studio with one click.",
+          "Build an Offer on a step from the connected billing catalog, the way Studio's Offer tab does: one price, a Plan table (price_keys, two or more), or an order bump (order_bump: true on a payment element). Use plan, price and discount keys from get_offer_catalog. plan_target: chosen moves everyone to price_key's plan, next moves each plan to its next one, keep keeps each plan and applies the discount (a cancellation save). Needs a workspace owner or admin signed in through OAuth. For a pause instead, send pause_days (up to three of 30, 60 and 90) without price_key; each customer keeps their plan and picks a length. Creates nothing in Stripe and changes no price; check the result with review_offer_terms. To offer a discount that doesn't exist yet, put a discountIntent on the Offer with update_funnel_draft (see get_funnel_design_reference topic discount), and the merchant creates it in Studio with one click.",
         inputSchema: {
           additionalProperties: false,
           properties: {
@@ -1704,13 +1704,15 @@ export function saasFunnelsMcpToolDefinitions({
             element_key: { description: "The offer element's key, or a payment element's key with order_bump: true.", type: "string" },
             objective: { enum: ["fixed_price", "annual_conversion", "plan_upgrade", "plan_downgrade", "churn_save"], type: "string" },
             order_bump: { type: "boolean" },
+            pause_access: { description: "With pause_days: whether customers keep using the product while paused (unchanged) or lose access (suspended). Default unchanged.", enum: ["unchanged", "suspended"], type: "string" },
+            pause_days: { description: "A pause instead of a price: the lengths customers pick from.", items: { enum: [30, 60, 90], type: "integer" }, maxItems: 3, minItems: 1, type: "array", uniqueItems: true },
             plan_keys: { items: { type: "string" }, type: "array" },
             plan_target: { enum: ["chosen", "keep", "next"], type: "string" },
-            price_key: { type: "string" },
+            price_key: { description: "Required unless pause_days is set.", type: "string" },
             price_keys: { items: { type: "string" }, type: "array" },
             role: { enum: ["primary", "upsell", "downsell"], type: "string" },
           },
-          required: ["funnel_id", "expected_draft_revision", "step_key", "element_key", "price_key"],
+          required: ["funnel_id", "expected_draft_revision", "step_key", "element_key"],
           type: "object",
         },
         name: "compose_offer",
@@ -2766,11 +2768,20 @@ export async function callSaaSFunnelsMcpTool(
           await developerPost(`/api/developer-tools/funnels/${encodeURIComponent(funnelId)}/publish-request`, args, body, options, "funnels:author"),
         );
       }
-      const fields =
-        name === "compose_offer"
+      /* A pause sets lengths, not a price (LEA-2389). */
+      const pause = name === "compose_offer" && Array.isArray(args.pause_days);
+      const fields = pause
+        ? ["agent_name", "batch_id", "element_key", "expected_draft_revision", "pause_access", "pause_days", "step_key", "variant_id"]
+        : name === "compose_offer"
           ? ["action_mode", "agent_name", "batch_id", "discount_key", "element_key", "expected_draft_revision", "objective", "order_bump", "plan_keys", "plan_target", "price_key", "price_keys", "role", "step_key", "variant_id"]
           : ["agent_name", "batch_id", "element_key", "expected_draft_revision", "price_key", "purpose", "recovery", "step_key", "variant_id"];
-      const body: JsonObject = { kind: name === "compose_offer" ? "offer" : "payment" };
+      if (name === "compose_offer" && !pause && typeof args.price_key !== "string")
+        throw new McpToolExecutionError("price_key is required.", {
+          error: "Send price_key for an Offer, or pause_days for a pause.",
+          ok: false,
+          schema_version: DEVELOPER_TOOLS_CONTRACT_SCHEMA_VERSION,
+        });
+      const body: JsonObject = { kind: pause ? "pause" : name === "compose_offer" ? "offer" : "payment" };
       for (const field of fields) if (field in args && args[field] !== undefined) body[field] = args[field];
       return result(
         await developerPost(`/api/developer-tools/funnels/${encodeURIComponent(funnelId)}/offers`, args, body, options, "funnels:author"),
