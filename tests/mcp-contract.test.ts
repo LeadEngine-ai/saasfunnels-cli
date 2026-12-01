@@ -1126,4 +1126,33 @@ describe("compose_offer pause (LEA-2389)", () => {
     expect(JSON.stringify(refused)).toContain("pause_days");
     expect(fetchImpl).toHaveBeenCalledTimes(1);
   });
+  it("sends a pause's plans and each plan's discount (LEA-2395, LEA-2396)", async () => {
+    const bodies: unknown[] = [];
+    const fetchImpl = vi.fn(async (_url: RequestInfo | URL, init?: RequestInit) => {
+      bodies.push(JSON.parse(String(init?.body)));
+      return response({ data: { ok: true }, ok: true });
+    }) as unknown as typeof fetch;
+    const options = {
+      allowFunnelWrites: true,
+      apiBaseUrlOverride: "https://app.saasfunnels.test",
+      authorizationHeader: "Bearer hosted-oauth",
+      fetch: fetchImpl,
+      hostedMode: true,
+    };
+    const funnel_id = "22222222-2222-4222-8222-222222222222";
+    await callSaaSFunnelsMcpTool("compose_offer", {
+      element_key: "pause_offer", expected_draft_revision: 3, funnel_id,
+      pause_days: [30, 60, 90], plan_keys: ["launch", "grow"], step_key: "pause_option",
+    }, options);
+    expect(bodies[0]).toEqual({ element_key: "pause_offer", expected_draft_revision: 3, kind: "pause",
+      pause_days: [30, 60, 90], plan_keys: ["launch", "grow"], step_key: "pause_option" });
+    const plan_discounts = [
+      { discount_key: "stripe.coupon.a", plan_key: "launch" },
+      { new_discount: { duration: "months", duration_months: 2, percent_off: 33 }, plan_key: "grow" },
+    ];
+    await callSaaSFunnelsMcpTool("compose_offer", {
+      element_key: "save_offer", expected_draft_revision: 4, funnel_id, plan_discounts, step_key: "save",
+    }, options);
+    expect(bodies[1]).toEqual({ element_key: "save_offer", expected_draft_revision: 4, kind: "offer", plan_discounts, step_key: "save" });
+  });
 });

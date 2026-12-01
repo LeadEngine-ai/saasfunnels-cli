@@ -1705,7 +1705,7 @@ export function saasFunnelsMcpToolDefinitions({
           readOnlyHint: false,
         },
         description:
-          "Build an Offer on a step from the connected billing catalog, the way Studio's Offer tab does: one price, a Plan table (price_keys, two or more), or an order bump (order_bump: true on a payment element). Use plan, price and discount keys from get_offer_catalog. plan_target: chosen moves everyone to price_key's plan, next moves each plan to its next one, keep keeps each plan and applies the discount (a cancellation save). Needs a workspace owner or admin signed in through OAuth. For a pause instead, send pause_days (up to three of 30, 60 and 90) without price_key; each customer keeps their plan and picks a length. Creates nothing in Stripe and changes no price; check the result with review_offer_terms. To offer a discount that doesn't exist yet, put a discountIntent on the Offer with update_funnel_draft (see get_funnel_design_reference topic discount), and the merchant creates it in Studio with one click.",
+          "Build an Offer on a step from the connected billing catalog, the way Studio's Offer tab does: one price, a Plan table (price_keys, two or more), or an order bump (order_bump: true on a payment element). Use plan, price and discount keys from get_offer_catalog. plan_target: chosen moves everyone to price_key's plan, next moves each plan to its next one, keep keeps each plan and applies the discount (a cancellation save). For a cancellation save with a different discount per plan, send plan_discounts instead of price_key and discount_key: each plan gets an existing coupon from discounts_by_plan (discount_key) or a new one (new_discount, which the merchant creates in Studio with one click); plans left out don't see the Offer. Needs a workspace owner or admin signed in through OAuth. For a pause instead, send pause_days (up to three of 30, 60 and 90) without price_key; each customer keeps their plan and picks a length, and plan_keys limits the pause to those plans. Each length takes one slot per plan price and an Offer has 20, so limit the plans to offer more lengths. Creates nothing in Stripe and changes no price; check the result with review_offer_terms. To offer one shared discount that doesn't exist yet, put a discountIntent on the Offer with update_funnel_draft (see get_funnel_design_reference topic discount), and the merchant creates it in Studio with one click.",
         inputSchema: {
           additionalProperties: false,
           properties: {
@@ -1723,9 +1723,35 @@ export function saasFunnelsMcpToolDefinitions({
             order_bump: { type: "boolean" },
             pause_access: { description: "With pause_days: whether customers keep using the product while paused (unchanged) or lose access (suspended). Default unchanged.", enum: ["unchanged", "suspended"], type: "string" },
             pause_days: { description: "A pause instead of a price: the lengths customers pick from.", items: { enum: [30, 60, 90], type: "integer" }, maxItems: 3, minItems: 1, type: "array", uniqueItems: true },
-            plan_keys: { items: { type: "string" }, type: "array" },
+            plan_discounts: {
+              description: "A cancellation save with each plan's own discount, instead of price_key and discount_key. One entry per plan, each with discount_key or new_discount.",
+              items: {
+                additionalProperties: false,
+                properties: {
+                  discount_key: { description: "An existing coupon assigned to this plan, from discounts_by_plan in get_offer_catalog.", type: "string" },
+                  new_discount: {
+                    additionalProperties: false,
+                    description: "A new coupon for this plan, created in Studio with one click.",
+                    properties: {
+                      duration: { enum: ["once", "forever", "months"], type: "string" },
+                      duration_months: { description: "With duration months.", maximum: 120, minimum: 1, type: "integer" },
+                      percent_off: { maximum: 100, minimum: 0.01, type: "number" },
+                    },
+                    required: ["percent_off", "duration"],
+                    type: "object",
+                  },
+                  plan_key: { type: "string" },
+                },
+                required: ["plan_key"],
+                type: "object",
+              },
+              maxItems: 20,
+              minItems: 1,
+              type: "array",
+            },
+            plan_keys: { description: "With plan_target keep or pause_days: only these plans get the Offer.", items: { type: "string" }, type: "array" },
             plan_target: { enum: ["chosen", "keep", "next"], type: "string" },
-            price_key: { description: "Required unless pause_days is set.", type: "string" },
+            price_key: { description: "Required unless pause_days or plan_discounts is set.", type: "string" },
             price_keys: { items: { type: "string" }, type: "array" },
             role: { enum: ["primary", "upsell", "downsell"], type: "string" },
           },
@@ -2902,13 +2928,13 @@ export async function callSaaSFunnelsMcpTool(
       /* A pause sets lengths, not a price (LEA-2389). */
       const pause = name === "compose_offer" && Array.isArray(args.pause_days);
       const fields = pause
-        ? ["agent_name", "batch_id", "element_key", "expected_draft_revision", "pause_access", "pause_days", "step_key", "variant_id"]
+        ? ["agent_name", "batch_id", "element_key", "expected_draft_revision", "pause_access", "pause_days", "plan_keys", "step_key", "variant_id"]
         : name === "compose_offer"
-          ? ["action_mode", "agent_name", "batch_id", "discount_key", "element_key", "expected_draft_revision", "objective", "order_bump", "plan_keys", "plan_target", "price_key", "price_keys", "role", "step_key", "variant_id"]
+          ? ["action_mode", "agent_name", "batch_id", "discount_key", "element_key", "expected_draft_revision", "objective", "order_bump", "plan_discounts", "plan_keys", "plan_target", "price_key", "price_keys", "role", "step_key", "variant_id"]
           : ["agent_name", "batch_id", "element_key", "expected_draft_revision", "price_key", "purpose", "recovery", "step_key", "variant_id"];
-      if (name === "compose_offer" && !pause && typeof args.price_key !== "string")
+      if (name === "compose_offer" && !pause && typeof args.price_key !== "string" && !Array.isArray(args.plan_discounts))
         throw new McpToolExecutionError("price_key is required.", {
-          error: "Send price_key for an Offer, or pause_days for a pause.",
+          error: "Send price_key for an Offer, plan_discounts for a discount per plan, or pause_days for a pause.",
           ok: false,
           schema_version: DEVELOPER_TOOLS_CONTRACT_SCHEMA_VERSION,
         });
