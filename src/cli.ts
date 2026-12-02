@@ -61,6 +61,7 @@ import {
   type AgentCommandRunner,
 } from "./agent-mcp.js";
 import { funnelTypesSource } from "./funnel-types.js";
+import { setUpCiCatalogSync } from "./ci-catalog-sync.js";
 
 type CliEnv = Record<string, string | undefined>;
 
@@ -119,7 +120,7 @@ const pathValuedKeys = new Set([
 ]);
 
 // Flags that never take a value, so `--json setup` keeps `setup` as a word.
-const booleanFlags = new Set(["json", "help", "version", "no-browser", "no-mcp", "non-interactive", "resume", "send", "dry-run"]);
+const booleanFlags = new Set(["json", "help", "version", "no-browser", "no-mcp", "non-interactive", "resume", "send", "dry-run", "yes", "force"]);
 
 function parseArgs(argv: string[]): ParsedArgs {
   const args: string[] = [];
@@ -235,6 +236,7 @@ Usage:
   ${SAASFUNNELS_CLI_NAME} catalog validate [file] [--json]
   ${SAASFUNNELS_CLI_NAME} catalog sync [--source <paths>] [--keep-prices <plan keys>] [--dry-run] [--send] [--json]
   ${SAASFUNNELS_CLI_NAME} catalog diff [feature setup options]
+  ${SAASFUNNELS_CLI_NAME} ci catalog-sync [--source <paths>] [--keep-prices <plan keys>] [--yes] [--force] [--dry-run] [--json]
   ${SAASFUNNELS_CLI_NAME} doctor [--events] [--mappings] [--destinations] [--signals] [--json]
   ${SAASFUNNELS_CLI_NAME} readiness [--json]
   ${SAASFUNNELS_CLI_NAME} verify [--event <file>] [--catalog <file>] [--live] [--json]
@@ -767,6 +769,44 @@ async function commandCatalogSync(
     { draft_changes: saved.changes ?? [] },
     `\nCatalog draft waiting. Review and publish it in Catalog: ${saved.catalog_url ?? drift.catalog_url}\n`,
   );
+}
+
+/* Automatic catalog sync (LEA-2401): a GitHub workflow plus a catalog sync
+   key saved as a GitHub secret, in one command. */
+async function commandCi(
+  args: string[],
+  flags: ParsedArgs["flags"],
+  options: SaaSFunnelsCliOptions,
+) {
+  if (args[0] !== "catalog-sync")
+    return result(2, "", `Usage: ${SAASFUNNELS_CLI_NAME} ci catalog-sync [--source <paths>] [--keep-prices <plan keys>] [--yes] [--force] [--dry-run] [--json]\n`);
+  const json = jsonMode(flags);
+  const base = apiBaseUrl(options, flags);
+  const interactive = !json && !hasFlag(flags, "non-interactive");
+  const outcome = await setUpCiCatalogSync({
+    apiBaseUrl: base,
+    apiBaseUrlInWorkflow: base === SAASFUNNELS_DEFAULT_API_BASE_URL ? undefined : base,
+    cliVersion: SAASFUNNELS_CLI_VERSION,
+    cwd: cwd(options),
+    dryRun: hasFlag(flags, "dry-run"),
+    env: env(options),
+    fetch: options.fetch,
+    force: hasFlag(flags, "force"),
+    fs: filesystem(options),
+    json,
+    keepPrices: flagList(flags, "keep-prices"),
+    noBrowser: hasFlag(flags, "no-browser"),
+    openBrowser: options.openBrowser,
+    progress: options.progress,
+    prompt: interactive ? options.prompt : undefined,
+    run: options.runCommand ?? defaultAgentCommandRunner,
+    sleep: options.sleep,
+    sources: flagList(flags, "source"),
+    yes: hasFlag(flags, "yes"),
+  });
+  /* The printed workflow pins actions by commit hash, which the token
+     redaction would mangle; it holds no key (the key never reaches output). */
+  return hasFlag(flags, "dry-run") ? outcome : result(outcome.exitCode, outcome.stdout, outcome.stderr);
 }
 
 async function commandCatalog(
@@ -1652,6 +1692,7 @@ export async function runSaaSFunnelsCli(
       return await commandCatalog(args, parsed.flags, options);
     if (command === "plans")
       return await commandPlans(args, parsed.flags, options);
+    if (command === "ci") return await commandCi(args, parsed.flags, options);
     if (command === "doctor") return await commandDoctor(parsed.flags, options);
     if (command === "readiness")
       return await commandReadiness(parsed.flags, options);

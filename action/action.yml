@@ -39,7 +39,9 @@ inputs:
       Catalog. A pull request shows the difference in its summary; the default
       branch saves it as a Catalog draft for you to review and publish. Reads
       the files statically and sends only the changes, never file contents.
-      Saving needs an api-key with the funnels:author scope.
+      Saving needs an api-key with the funnels:author scope. To set up catalog
+      sync on its own, with its own key saved as a GitHub secret, run
+      npx saasfunnels ci catalog-sync instead.
     required: false
     default: "false"
   catalog-sync-source:

@@ -16,11 +16,12 @@ export const SAASFUNNELS_CURSOR_MCP_SCOPES = ["openid", "profile", "user:org:rea
 
 export type AgentCommandResult = { exitCode: number; stderr: string; stdout: string };
 
-/** Runs a program; resolves null when it isn't installed. */
+/** Runs a program; resolves null when it isn't installed. `input` is written
+    to its stdin, so a secret never appears in its arguments. */
 export type AgentCommandRunner = (
   command: string,
   args: string[],
-  options: { cwd: string },
+  options: { cwd: string; input?: string },
 ) => Promise<AgentCommandResult | null>;
 
 type AgentFileSystem = {
@@ -39,12 +40,16 @@ export type AgentMcpConnection = {
 
 export const defaultAgentCommandRunner: AgentCommandRunner = (command, args, options) =>
   new Promise((resolve) => {
-    execFile(command, args, { cwd: options.cwd, maxBuffer: 1024 * 1024, timeout: 30_000 }, (error, stdout, stderr) => {
+    const child = execFile(command, args, { cwd: options.cwd, maxBuffer: 1024 * 1024, timeout: 30_000 }, (error, stdout, stderr) => {
       if (!error) return resolve({ exitCode: 0, stderr: String(stderr), stdout: String(stdout) });
       if ((error as NodeJS.ErrnoException).code === "ENOENT") return resolve(null);
       const code = (error as { code?: unknown }).code;
       resolve({ exitCode: typeof code === "number" ? code : 1, stderr: String(stderr ?? ""), stdout: String(stdout ?? "") });
     });
+    if (options.input !== undefined) {
+      child.stdin?.on("error", () => undefined);
+      child.stdin?.end(options.input);
+    }
   });
 
 export function claudeCodeMcpAddArgs(url = SAASFUNNELS_HOSTED_MCP_URL) {
