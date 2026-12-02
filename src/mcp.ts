@@ -106,6 +106,12 @@ export const saasFunnelsMcpToolCapabilityIds = {
   render_funnel_step: "funnel.draft.check",
   update_funnel_draft: "funnel.draft.author",
   get_install_status: "developer.workspace.read",
+  get_setup_status: "developer.workspace.read",
+  report_setup_progress: "setup.progress.report",
+  add_allowed_site: "setup.allowed_site.add",
+  create_funnel_server_key: "setup.credentials.create",
+  create_setup_access_key: "setup.credentials.create",
+  link_stripe_customers: "setup.stripe_customers.link",
   get_launch_checklist: "funnel.draft.check",
   get_offer_catalog: "funnel.offers.read",
   get_catalog_drift: "funnel.offers.read",
@@ -381,6 +387,10 @@ const funnelSecretValuePattern =
 
 export const wholeDataToolNames = new Set([
   "accept_stripe_changes",
+  "add_allowed_site",
+  "get_setup_status",
+  "link_stripe_customers",
+  "report_setup_progress",
   "apply_funnel_changes",
   "get_catalog_drift",
   "propose_catalog_change",
@@ -760,6 +770,12 @@ function emptyLiveInputSchema() {
 
 const hostedWorkspaceToolNames = new Set([
   "accept_stripe_changes",
+  "add_allowed_site",
+  "create_funnel_server_key",
+  "create_setup_access_key",
+  "get_setup_status",
+  "link_stripe_customers",
+  "report_setup_progress",
   "get_catalog_drift",
   "propose_catalog_change",
   "get_integration_health",
@@ -1053,6 +1069,122 @@ export function saasFunnelsMcpToolDefinitions({
     };
     const windowSchema = { default: "30d", enum: resultsWindows, type: "string" };
     const uuidSchema = { format: "uuid", type: "string" };
+    /* Setup with a coding agent (LEA-2410). The set_up prompt walks these
+       in order. Each change asks the merchant first in chat. */
+    const confirmedSchema = {
+      description:
+        "true only after the merchant said yes in this chat to this exact change. Ask first; never assume.",
+      type: "boolean",
+    };
+    const agentNameSchema = {
+      description: 'Your name, such as "Claude Code", so Setup names you.',
+      type: "string",
+    };
+    const setupWrite = {
+      destructiveHint: false,
+      idempotentHint: false,
+      openWorldHint: true,
+      readOnlyHint: false,
+    };
+    tools.push(
+      {
+        annotations: readAnnotations,
+        description:
+          "Where each part of Setup stands, as the merchant's Setup page shows it: path (website, app or both), mode, the connected agent, and steps add (snippet, app_users, confirm_events), stripe (connect, import, link_customers, read_plans, payments), brand and funnel (pick, opens, publish). Each part has state (done, open, todo, hidden), value, needsYou and fixUrl, a link the merchant can open. setup_url opens Setup. Call it first and after each change.",
+        inputSchema: { additionalProperties: false, properties: {}, type: "object" },
+        name: "get_setup_status",
+        title: "Get Setup Status",
+      },
+      {
+        annotations: { destructiveHint: false, idempotentHint: true, openWorldHint: false, readOnlyHint: false },
+        description:
+          "Tell the merchant's Setup page which part you are working on, so it says \"Your agent is on it\", and what you are waiting for from them, so it says \"Your agent is waiting for this\". Report when you start each part and whenever you wait for the merchant; report without a part when you finish.",
+        inputSchema: {
+          additionalProperties: false,
+          properties: {
+            agent_name: agentNameSchema,
+            part: {
+              description: "The part from get_setup_status, or brand. Leave it out when you're done.",
+              enum: [
+                "snippet", "app_users", "confirm_events",
+                "connect", "import", "link_customers", "read_plans", "payments",
+                "brand", "pick", "opens", "publish",
+              ],
+              type: "string",
+            },
+            waiting_for: {
+              description:
+                'What the merchant needs to do, in a few words, such as "Open localhost:3000 and sign in once". Leave it out while you work.',
+              maxLength: 200,
+              type: "string",
+            },
+          },
+          type: "object",
+        },
+        name: "report_setup_progress",
+        title: "Report Setup Progress",
+      },
+      {
+        annotations: setupWrite,
+        description:
+          "Let the install code run on one more site, such as http://localhost:3000 or https://app.example.com (include http:// for a local site). With no install code yet, makes one. Returns the snippet with its publishable client key. Ask the merchant first and pass confirmed: true only after they say yes. Owners and admins.",
+        inputSchema: {
+          additionalProperties: false,
+          properties: {
+            agent_name: agentNameSchema,
+            confirmed: confirmedSchema,
+            site: { description: "The site address, with http:// or https://.", type: "string" },
+          },
+          required: ["site", "confirmed"],
+          type: "object",
+        },
+        name: "add_allowed_site",
+        title: "Add Allowed Site",
+      },
+      {
+        annotations: setupWrite,
+        description:
+          "Make a Funnel server key so the app's server can tell SaaSFunnels who is signed in. Returns the key once as value: write it straight into the app's server environment as env_name (SAASFUNNELS_FUNNELS_SERVER_KEY in .env.local, never NEXT_PUBLIC_), and never print it, echo it, log it or commit it. Ask the merchant first and pass confirmed: true only after they say yes. Owners and admins.",
+        inputSchema: {
+          additionalProperties: false,
+          properties: { agent_name: agentNameSchema, confirmed: confirmedSchema },
+          required: ["confirmed"],
+          type: "object",
+        },
+        name: "create_funnel_server_key",
+        title: "Create Funnel Server Key",
+      },
+      {
+        annotations: setupWrite,
+        description:
+          "Make the Developer setup access key that reads the app's plans and Features from its code, so no saasfunnels login is needed. Returns the key once as value: write it into the app's .env.local as env_name (SAASFUNNELS_API_KEY) without printing it, then run command in the app's repository. If one exists already, use the one in .env.local; pass replace: true only after the merchant agrees to a new one. Ask the merchant first and pass confirmed: true only after they say yes. Owners and admins.",
+        inputSchema: {
+          additionalProperties: false,
+          properties: {
+            agent_name: agentNameSchema,
+            confirmed: confirmedSchema,
+            replace: { description: "Make a new one although one exists.", type: "boolean" },
+          },
+          required: ["confirmed"],
+          type: "object",
+        },
+        name: "create_setup_access_key",
+        title: "Create Setup Access Key",
+      },
+      {
+        annotations: setupWrite,
+        description:
+          "Link each paying Stripe customer to its likely account in the app (by the app's account key or email) and write account_key onto the customer in Stripe, so plan offers show to paying customers. This writes to Stripe: ask the merchant first and pass confirmed: true only after they say yes. Returns how many were linked; the rest are listed at customers_url. Owners and admins.",
+        inputSchema: {
+          additionalProperties: false,
+          properties: { agent_name: agentNameSchema, confirmed: confirmedSchema },
+          required: ["confirmed"],
+          type: "object",
+        },
+        name: "link_stripe_customers",
+        title: "Link Stripe Customers",
+      },
+    );
     tools.push({
       annotations: readAnnotations,
       description:
@@ -2468,6 +2600,48 @@ async function sendTestEvent(args: JsonObject, options: SaaSFunnelsMcpOptions) {
   };
 }
 
+/* Setup with a coding agent (LEA-2410): hosted only. */
+const setupAgentToolNames = new Set([
+  "add_allowed_site",
+  "create_funnel_server_key",
+  "create_setup_access_key",
+  "get_setup_status",
+  "link_stripe_customers",
+  "report_setup_progress",
+]);
+
+function setupAgentFields(args: JsonObject): JsonObject {
+  const agentName = stringArg(args, "agent_name");
+  return {
+    confirmed: args.confirmed === true,
+    ...(agentName ? { agent_name: agentName.slice(0, 80) } : {}),
+  };
+}
+
+/* A new key comes back once, whole, for the agent to write into the app's
+   environment; everything else in the reply is sanitized as usual. */
+export function newKeyToolResult(body: unknown) {
+  const record = (body && typeof body === "object" ? body : {}) as JsonObject;
+  const data = (record.data && typeof record.data === "object" ? record.data : {}) as JsonObject;
+  const { value, ...rest } = data;
+  const structuredContent = {
+    ...(saasFunnelsPublicValue(sanitizeFunnelJson({ ...record, data: rest })) as JsonObject),
+  };
+  if (typeof value === "string") {
+    structuredContent.data = {
+      ...(structuredContent.data as JsonObject),
+      handling:
+        "Write value into the app's environment file as env_name now. Never print, echo, log or commit it, and never show it in chat.",
+      value,
+    };
+  }
+  return {
+    content: [{ text: JSON.stringify(structuredContent), type: "text" }],
+    isError: false,
+    structuredContent,
+  };
+}
+
 export async function callSaaSFunnelsMcpTool(
   name: string,
   args: JsonObject,
@@ -2495,7 +2669,8 @@ export async function callSaaSFunnelsMcpTool(
         name === "list_leads" ||
         name === "list_opportunities" ||
         name === "simulate_account_funnel_fit" ||
-        name === "list_workspaces") &&
+        name === "list_workspaces" ||
+        setupAgentToolNames.has(name)) &&
       !options.hostedMode
     ) {
       throw new McpToolExecutionError(
@@ -2762,6 +2937,57 @@ export async function callSaaSFunnelsMcpTool(
         ),
       );
     }
+    /* Setup with a coding agent (LEA-2410). */
+    if (name === "get_setup_status")
+      return result(await developerGet("/api/developer-tools/setup/journey", args, options));
+    if (name === "report_setup_progress") {
+      const part = stringArg(args, "part");
+      const waitingFor = stringArg(args, "waiting_for");
+      return result(
+        await developerPost(
+          "/api/developer-tools/setup/progress",
+          args,
+          { ...setupAgentFields(args), part: part ?? null, ...(waitingFor ? { waiting_for: waitingFor } : {}) },
+          options,
+          "developer:read",
+        ),
+      );
+    }
+    if (name === "add_allowed_site") {
+      const site = stringArg(args, "site");
+      if (!site || site.length > 300) throw new McpProtocolError(-32602, "site is required.");
+      return result(
+        await developerPost(
+          "/api/developer-tools/setup/allowed-sites",
+          args,
+          { ...setupAgentFields(args), site },
+          options,
+          "setup:write",
+        ),
+      );
+    }
+    if (name === "create_funnel_server_key" || name === "create_setup_access_key") {
+      const body = await developerPost(
+        name === "create_funnel_server_key"
+          ? "/api/developer-tools/setup/server-key"
+          : "/api/developer-tools/setup/access-key",
+        args,
+        { ...setupAgentFields(args), ...(args.replace === true ? { replace: true } : {}) },
+        options,
+        "setup:write",
+      );
+      return newKeyToolResult(body);
+    }
+    if (name === "link_stripe_customers")
+      return result(
+        await developerPost(
+          "/api/developer-tools/setup/stripe-customers",
+          args,
+          setupAgentFields(args),
+          options,
+          "setup:write",
+        ),
+      );
     if (name === "propose_allowed_site") {
       const site = stringArg(args, "site");
       if (!site || site.length > 300) throw new McpProtocolError(-32602, "site is required.");

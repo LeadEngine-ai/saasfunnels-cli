@@ -112,6 +112,7 @@ describe("Funnel playbooks and setup tools (LEA-2260, LEA-2263)", () => {
     const list = await handleSaaSFunnelsMcpMessage({ id: 1, jsonrpc: "2.0", method: "prompts/list" });
     const names = ((list?.result as { prompts: Array<{ name: string }> }).prompts).map((prompt) => prompt.name);
     expect(names).toEqual([
+      "set_up",
       "launch_funnel",
       "add_cancellation_flow",
       "recover_failed_payments",
@@ -137,6 +138,62 @@ describe("Funnel playbooks and setup tools (LEA-2260, LEA-2263)", () => {
       params: { arguments: {}, name: "edit_funnel" },
     });
     expect(missing?.error?.message).toBe("funnel_id is required.");
+  });
+
+  it("renders the set_up playbook: every part in order, asks first, never publishes (LEA-2410)", async () => {
+    const { getSaaSFunnelsMcpPrompt, saasFunnelsMcpPrompts } = await import("../src/mcp.js");
+    const listed = saasFunnelsMcpPrompts().find((prompt) => prompt.name === "set_up")!;
+    expect(listed.title).toBe("Set up SaaSFunnels");
+    expect(listed.arguments).toEqual([expect.objectContaining({ name: "codebase", required: false })]);
+    const text = (getSaaSFunnelsMcpPrompt("set_up", {}) as { messages: Array<{ content: { text: string } }> }).messages[0]!.content.text;
+    const order = ["snippet:", "app_users", "confirm_events:", "connect:", "import:", "link_customers:", "read_plans:", "payments:", "update_brand_kit", "pick:", "opens:", "publish:"];
+    const positions = order.map((word) => text.indexOf(word));
+    expect(positions.every((position) => position >= 0)).toBe(true);
+    expect([...positions].sort((a, b) => a - b)).toEqual(positions);
+    for (const tool of ["get_setup_status", "report_setup_progress", "add_allowed_site", "create_funnel_server_key", "create_setup_access_key", "link_stripe_customers", "request_publish"])
+      expect(text).toContain(tool);
+    expect(text).toContain("Never publish");
+    expect(text).toContain("Ask before every change to Stripe, GitHub or the merchant's sites");
+    expect(text).toContain("Done");
+    expect(text).toContain("Needs you");
+    expect(text).toContain("setup_url");
+    expect(text).toContain("`npx --yes saasfunnels@latest ci catalog-sync --yes`");
+    const website = (getSaaSFunnelsMcpPrompt("set_up", { codebase: "website" }) as { messages: Array<{ content: { text: string } }> }).messages[0]!.content.text;
+    expect(website).toContain("This codebase is the website.");
+  });
+
+  it("keeps the setup tools hosted, asks first, and returns a new key whole once (LEA-2410)", async () => {
+    const { callSaaSFunnelsMcpTool } = await import("../src/mcp.js");
+    const local = await callSaaSFunnelsMcpTool("create_funnel_server_key", { confirmed: true }, { env: { SAASFUNNELS_API_KEY: "pv_dev_local_key_123" } });
+    expect(local.isError).toBe(true);
+    expect(JSON.stringify(local.structuredContent)).toContain("requires hosted OAuth");
+
+    const requests: Array<{ body: unknown; url: string }> = [];
+    const fetchImpl = vi.fn(async (url: RequestInfo | URL, init?: RequestInit) => {
+      requests.push({ body: init?.body ? JSON.parse(String(init.body)) : null, url: String(url) });
+      if (String(url).endsWith("/setup/server-key"))
+        return new Response(JSON.stringify({ data: { env_name: "SAASFUNNELS_FUNNELS_SERVER_KEY", key_prefix: "pv_live_abcd", value: "pv_live_abcd_secretvalue1234567890" }, ok: true }), { headers: { "content-type": "application/json" } });
+      if (String(url).endsWith("/setup/allowed-sites"))
+        return new Response(JSON.stringify({ error: "Ask the merchant first. When they say yes, call again with confirmed: true.", needs_confirmation: true, ok: false }), { headers: { "content-type": "application/json" }, status: 422 });
+      return new Response(JSON.stringify({ data: { ok: true, part: "snippet" }, ok: true }), { headers: { "content-type": "application/json" } });
+    });
+    const hosted = { apiBaseUrlOverride: "https://app.saasfunnels.test", authorizationHeader: "Bearer oauth", fetch: fetchImpl as typeof fetch, hostedMode: true };
+
+    const key = await callSaaSFunnelsMcpTool("create_funnel_server_key", { agent_name: "Claude Code", confirmed: true }, hosted);
+    expect(key.isError).toBe(false);
+    expect((key.structuredContent as { data: { value: string } }).data.value).toBe("pv_live_abcd_secretvalue1234567890");
+    expect(requests.at(-1)).toEqual({ body: { agent_name: "Claude Code", confirmed: true }, url: "https://app.saasfunnels.test/api/developer-tools/setup/server-key" });
+
+    const refused = await callSaaSFunnelsMcpTool("add_allowed_site", { site: "http://localhost:3000" }, hosted);
+    expect(refused.isError).toBe(true);
+    expect(requests.at(-1)?.body).toEqual({ confirmed: false, site: "http://localhost:3000" });
+    expect(JSON.stringify(refused.structuredContent)).toContain("needs_confirmation");
+
+    await callSaaSFunnelsMcpTool("report_setup_progress", { part: "snippet", waiting_for: "Open localhost:3000 once" }, hosted);
+    expect(requests.at(-1)).toEqual({
+      body: { confirmed: false, part: "snippet", waiting_for: "Open localhost:3000 once" },
+      url: "https://app.saasfunnels.test/api/developer-tools/setup/progress",
+    });
   });
 
   it("renders the catalog sync playbook with the shared connection rules (LEA-2401)", async () => {

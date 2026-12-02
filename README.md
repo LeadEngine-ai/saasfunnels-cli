@@ -54,7 +54,7 @@ This writes the Funnel playbooks for your agent and connects it to the hosted Sa
 - **Cursor:** adds the `saasfunnels` server to `.cursor/mcp.json` and keeps your other servers.
 - **Codex:** prints the steps to add the server in Codex's settings.
 
-Running it again is safe. Add `--no-mcp` to write only the playbooks. The playbooks are also MCP prompts: `launch_funnel`, `add_cancellation_flow`, `recover_failed_payments`, `edit_funnel`, `improve_funnel`, `build_custom_designed_funnel`, and `sync_catalog`, which makes the Catalog match your pricing code and Stripe, drafts every fix for you to publish, and turns on automatic catalog sync.
+Running it again is safe. Add `--no-mcp` to write only the playbooks. The playbooks are also MCP prompts: `set_up`, which sets up SaaSFunnels in your app part by part and asks you before any change to Stripe, GitHub or your sites, `launch_funnel`, `add_cancellation_flow`, `recover_failed_payments`, `edit_funnel`, `improve_funnel`, `build_custom_designed_funnel`, and `sync_catalog`, which makes the Catalog match your pricing code and Stripe, drafts every fix for you to publish, and turns on automatic catalog sync.
 
 `saasfunnels mcp serve` runs a local, read-only MCP server with a Developer tools key. Agents build and edit Funnels on the hosted server.
 
@@ -120,7 +120,7 @@ at that path.
 ### GitHub Action
 
 ```yaml
-- uses: LeadEngine-ai/saasfunnels-cli/action@v0.20.0
+- uses: LeadEngine-ai/saasfunnels-cli/action@v0.21.0
   with:
     api-key: ${{ secrets.SAASFUNNELS_API_KEY }}
     cli-version: 0.8.0 # pin it; a floating version rebaselines drift

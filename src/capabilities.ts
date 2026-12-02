@@ -18,8 +18,12 @@ export type AgentCapabilityId =
   | "funnel.entry.test"
   | "funnel.offers.read"
   | "funnel.workspace.read"
+  | "setup.allowed_site.add"
   | "setup.allowed_site.propose"
+  | "setup.credentials.create"
   | "setup.event_mapping.confirm"
+  | "setup.progress.report"
+  | "setup.stripe_customers.link"
   | "setup.test_event.send";
 
 type AgentExecutionBoundary =
@@ -167,6 +171,21 @@ const registry: Readonly<Record<AgentCapabilityId, Capability>> = Object.freeze(
     "local_cli",
     "local_mcp",
     "api_key",
+    "hosted_mcp",
+  ]),
+  /* Setup with a coding agent (LEA-2410): changes only an admin could make
+     in the app, each after the merchant's yes in chat. Hosted only. */
+  "setup.allowed_site.add": capability("setup.allowed_site.add", "reversible_write", [
+    "in_app",
+    "hosted_mcp",
+  ]),
+  "setup.credentials.create": capability("setup.credentials.create", "reversible_write", [
+    "in_app",
+    "hosted_mcp",
+  ]),
+  "setup.progress.report": capability("setup.progress.report", "prepare", ["hosted_mcp"]),
+  "setup.stripe_customers.link": capability("setup.stripe_customers.link", "reversible_write", [
+    "in_app",
     "hosted_mcp",
   ]),
   "setup.event_mapping.confirm": capability("setup.event_mapping.confirm", "reversible_write", [
