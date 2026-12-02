@@ -31,6 +31,9 @@ export type LoginOptions = {
   progress?: (line: string) => void;
   sleep?: (ms: number) => Promise<void>;
   now?: () => number;
+  /** A key for one job rather than this computer (LEA-2401): sent as
+      `purpose` and `repository`, kept in memory and never saved. */
+  purpose?: { name: "catalog_sync"; repository: string };
 };
 
 export type LoginResult =
@@ -40,7 +43,7 @@ export type LoginResult =
 
 type StoredCredential = { api_key: string; workspace_name?: string; key_name?: string; saved_at?: string };
 type CredentialsFile = { version: 1; credentials: Record<string, StoredCredential> };
-type PendingLogin = { api_base_url: string; device_code: string; user_code: string; verification_uri_complete: string; expires_at: number; interval: number };
+type PendingLogin = { api_base_url: string; device_code: string; user_code: string; verification_uri_complete: string; expires_at: number; interval: number; purpose?: string; repository?: string };
 
 export function configDir(env: Env) {
   if (env.SAASFUNNELS_CONFIG_DIR?.trim()) return resolve(env.SAASFUNNELS_CONFIG_DIR.trim());
@@ -109,16 +112,29 @@ function shortHostname() {
   return hostname().split(".")[0]?.replace(/[^A-Za-z0-9_-]/g, "").slice(0, 40) || undefined;
 }
 
-async function readPending(cwd: string, apiBaseUrl: string, now: number): Promise<PendingLogin | null> {
+/* A catalog sync approval waits in its own file, so it never resumes as a
+   sign-in (or the other way round). */
+function pendingFile(options: Pick<LoginOptions, "purpose">) {
+  return options.purpose ? join(".saasfunnels", "catalog-sync-pending.json") : PENDING_FILE;
+}
+
+async function readPending(options: LoginOptions, now: number): Promise<PendingLogin | null> {
   try {
-    const pending = JSON.parse(await readFile(join(cwd, PENDING_FILE), "utf8")) as PendingLogin;
-    if (pending.api_base_url === apiBaseUrl && typeof pending.device_code === "string" && pending.expires_at > now) return pending;
+    const pending = JSON.parse(await readFile(join(options.cwd, pendingFile(options)), "utf8")) as PendingLogin;
+    if (
+      pending.api_base_url === options.apiBaseUrl &&
+      pending.purpose === options.purpose?.name &&
+      pending.repository === options.purpose?.repository &&
+      typeof pending.device_code === "string" &&
+      pending.expires_at > now
+    )
+      return pending;
   } catch { /* No pending login. */ }
   return null;
 }
 
-async function clearPending(cwd: string) {
-  await rm(join(cwd, PENDING_FILE), { force: true }).catch(() => undefined);
+async function clearPending(options: LoginOptions) {
+  await rm(join(options.cwd, pendingFile(options)), { force: true }).catch(() => undefined);
 }
 
 async function postJson(options: LoginOptions, path: string, body: unknown, key?: string) {
@@ -147,16 +163,21 @@ export async function deviceLogin(options: LoginOptions): Promise<LoginResult> {
     ok: false,
   });
 
-  let pending = await readPending(options.cwd, options.apiBaseUrl, now());
+  const action = options.purpose ? "approve the catalog sync key" : "sign in";
+  let pending = await readPending(options, now());
   if (pending) {
-    say(`Resuming sign-in. If you haven't yet, open ${pending.verification_uri_complete} and confirm code ${pending.user_code}.`, "login_pending", {
+    say(`${options.purpose ? "Resuming approval" : "Resuming sign-in"}. If you haven't yet, open ${pending.verification_uri_complete} and confirm code ${pending.user_code}.`, "login_pending", {
       user_code: pending.user_code,
       verification_uri_complete: pending.verification_uri_complete,
     });
   } else {
     let started: Awaited<ReturnType<typeof postJson>>;
     try {
-      started = await postJson(options, "/api/cli/auth/device", { client_version: SAASFUNNELS_CLI_VERSION, hostname: shortHostname() });
+      started = await postJson(options, "/api/cli/auth/device", {
+        client_version: SAASFUNNELS_CLI_VERSION,
+        hostname: shortHostname(),
+        ...(options.purpose ? { purpose: options.purpose.name, repository: options.purpose.repository } : {}),
+      });
     } catch {
       return unavailable("Couldn't reach SaaSFunnels to sign in. Check your connection and try again.");
     }
@@ -170,8 +191,9 @@ export async function deviceLogin(options: LoginOptions): Promise<LoginResult> {
       interval: Number(body.interval ?? 5),
       user_code: body.user_code,
       verification_uri_complete: body.verification_uri_complete,
+      ...(options.purpose ? { purpose: options.purpose.name, repository: options.purpose.repository } : {}),
     };
-    say(`To sign in, open ${pending.verification_uri_complete}\nand confirm the code ${pending.user_code}.`, "login_required", {
+    say(`To ${action}, open ${pending.verification_uri_complete}\nand confirm the code ${pending.user_code}.`, "login_required", {
       expires_in: Math.round((pending.expires_at - now()) / 1000),
       user_code: pending.user_code,
       verification_uri_complete: pending.verification_uri_complete,
@@ -195,13 +217,18 @@ export async function deviceLogin(options: LoginOptions): Promise<LoginResult> {
     if (poll.status === 200 && typeof poll.payload.api_key === "string") {
       const workspace = poll.payload.workspace as { name?: unknown } | undefined;
       const workspaceName = typeof workspace?.name === "string" ? workspace.name : "";
-      await storeCredential(options.env, options.apiBaseUrl, {
-        api_key: poll.payload.api_key,
-        key_name: shortHostname() ? `CLI on ${shortHostname()}` : "CLI",
-        workspace_name: workspaceName,
-      });
-      await clearPending(options.cwd);
-      say(`Signed in to ${workspaceName || "SaaSFunnels"}.`, "login_complete", { workspace: { name: workspaceName } });
+      if (!options.purpose)
+        await storeCredential(options.env, options.apiBaseUrl, {
+          api_key: poll.payload.api_key,
+          key_name: shortHostname() ? `CLI on ${shortHostname()}` : "CLI",
+          workspace_name: workspaceName,
+        });
+      await clearPending(options);
+      say(
+        options.purpose ? `Approved for ${workspaceName || "SaaSFunnels"}.` : `Signed in to ${workspaceName || "SaaSFunnels"}.`,
+        "login_complete",
+        { workspace: { name: workspaceName } },
+      );
       return { key: poll.payload.api_key, ok: true, workspaceName };
     }
     if (error === "authorization_pending" || error === "temporarily_unavailable") continue;
@@ -209,18 +236,22 @@ export async function deviceLogin(options: LoginOptions): Promise<LoginResult> {
       interval = Number(poll.payload.interval) > interval ? Number(poll.payload.interval) : interval + 5;
       continue;
     }
-    await clearPending(options.cwd);
+    await clearPending(options);
     if (error === "access_denied")
-      return { code: "login_denied", message: "Sign-in was canceled in the browser.", nextAction: "Run the command again to get a new code.", ok: false };
+      return { code: "login_denied", message: options.purpose ? "The catalog sync key was declined in the browser." : "Sign-in was canceled in the browser.", nextAction: "Run the command again to get a new code.", ok: false };
+    /* A catalog sync key can be refused for a reason the app explains, such
+       as needing a workspace owner or admin. */
+    if (options.purpose && error !== "expired_token" && typeof poll.payload.error_description === "string")
+      return { code: "login_refused", message: poll.payload.error_description, nextAction: "Run the command again once that's sorted.", ok: false };
     return { code: "login_expired", message: "The sign-in code expired.", nextAction: "Run the command again to get a new code.", ok: false };
   }
 
   if (now() >= pending.expires_at) {
-    await clearPending(options.cwd);
+    await clearPending(options);
     return { code: "login_expired", message: "The sign-in code expired.", nextAction: "Run the command again to get a new code.", ok: false };
   }
   await mkdir(join(options.cwd, ".saasfunnels"), { recursive: true });
-  await writePrivateJson(join(options.cwd, PENDING_FILE), pending);
+  await writePrivateJson(join(options.cwd, pendingFile(options)), pending);
   return {
     message: `Approve in the browser (${pending.verification_uri_complete}, code ${pending.user_code}), then run the same command again.`,
     ok: false,

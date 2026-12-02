@@ -10,10 +10,15 @@ export type SaaSFunnelsPlaybook = {
   title: string;
 };
 
+/* Shared by every playbook: how to connect, who you are, and keys. */
+const connectRule = `- Connect the hosted SaaSFunnels MCP server (https://app.saasfunnels.com/mcp). The merchant signs in; never ask for an API key. If they have more than one workspace, call list_workspaces and pass workspace_id to every tool.`;
+const agentNameRule = `- Set agent_name to your name (for example "Claude Code") so the merchant sees who changed what in Studio.`;
+const secretsRule = `- Never put secrets, source code or customer data into a tool call, and never print or commit a key.`;
+
 const rules = `Rules:
-- Connect the hosted SaaSFunnels MCP server (https://app.saasfunnels.com/mcp). The merchant signs in; never ask for an API key. If they have more than one workspace, call list_workspaces and pass workspace_id to every tool.
+${connectRule}
 - You edit drafts only, and only when the merchant is a workspace owner or admin. Never publish or delete. When a draft is ready, call request_publish with a short note of what changed; the merchant publishes in Studio or from the email. Check the answer with get_publish_request. Give the merchant the Studio link (studio_url) in every reply that changes a draft.
-- Set agent_name to your name (for example "Claude Code") so the merchant sees who changed what in Studio.
+${agentNameRule}
 - Make small edits with apply_funnel_changes (up to 16 commands from get_funnel_command_schema, saved all or nothing). For a bigger rewrite, read the draft with get_funnel_definition and send it back with update_funnel_draft (the whole definition or a JSON Patch) and the draft_revision you read. On a revision conflict, read again and retry.
 - get_funnel_design_reference lists every element, layout, surface and built-in image with a working example; ask for a topic to get its full schema. get_targeting_catalog, get_offer_catalog and get_funnel_integrations list the merchant's real events, pages, plans, prices and tools. Never invent links, prices, discounts or customer names; ask the merchant.
 - After every design change, look at it with render_funnel_step (device both) or render_funnel (up to 8 steps at once), and fix clipped or crowded text, weak contrast or a layout that breaks on mobile.
@@ -22,7 +27,7 @@ const rules = `Rules:
 - To sell something, build the Offer with compose_offer (one price, a Plan table, an order bump, or a pause with pause_days) or a Payment step with set_up_payment, using keys from get_offer_catalog. A discount that doesn't exist yet goes on the Offer as a discountIntent through update_funnel_draft, and the merchant creates it in Studio. Check what customers will see with review_offer_terms; the merchant approves terms in Studio's Offer tab unless they're an owner or admin signed in to this connection.
 - To send answers, Leads or Opportunity stages to the merchant's tools, read get_funnel_integrations, then use save_funnel_routes, set_answer_delivery or set_funnel_alerts, and confirm with send_route_test. For a nurture after someone sees a Funnel (a feature gate, say), route the viewed or viewed_no_action stage with how_often, plus converted so the tool can stop its emails. Connecting a new tool stays in Settings.
 - Images: list_funnel_images lists the merchant's uploads, import_funnel_image adds a public https PNG, JPEG, WebP or AVIF up to 10 MB, and create_image_upload uploads a local file.
-- Never put secrets, source code or customer data into a tool call, and never print or commit a key.
+${secretsRule}
 - If you made a draft only to try something, archive it with archive_funnel_draft when you're done. The merchant can restore it.
 
 Match the merchant's app:
@@ -144,6 +149,34 @@ First check whether the brand kit is enough. Most Funnels match the app with upd
 ${rules}`,
     title: "Build a custom-designed Funnel",
   },
+  {
+    arguments: [
+      { description: "The files that define plans and prices, if you know them.", name: "source", required: false },
+    ],
+    description:
+      "Make the SaaSFunnels catalog match this app's pricing code and Stripe, draft every fix for the merchant to publish, and turn on automatic sync.",
+    name: "sync_catalog",
+    render: (args) => {
+      const source = args.source?.trim();
+      return `Goal: the SaaSFunnels catalog matches this app's pricing code and Stripe, and stays that way. Nothing is published, archived or deleted without the merchant.
+
+1. Read the pricing in this repo. ${source ? `Use these files: ${source}.` : "Use `source` if given. Otherwise run `npx saasfunnels plans discover` and read those files."} Note each plan's name, monthly and annual price, Stripe lookup keys, Features and limits, and which plans the app still sells.
+2. Call get_catalog_drift. Keep catalog_url. If draft_waiting is true, tell the merchant a draft is already waiting and list draft_changes before adding to it.
+3. If plans_changed_in_stripe lists anything, call accept_stripe_changes for the changes marked acceptable. A change that isn't acceptable needs a decision: say what it is in plain words and ask.
+4. List every difference in plain words before changing anything: plans new in code, gone from code or renamed; prices whose amount or interval changed; Features and limits added, removed or changed per plan; and health.items from get_catalog_drift (Stripe products nothing sells, Funnels that lose their Offer, Legacy moves a Funnel blocks). Also say which plans no Funnel and no page in this app sells.
+5. Draft the fixes with one propose_catalog_change call. A plan the code no longer sells moves to Legacy, never removed. Keep existing customers' prices on their plan.
+6. If funnels_losing_offer lists a Funnel, or a change is refused because a Funnel uses the plan, name the Funnel and what customers lose, with its link, and say to update its Offer before publishing. Keep the rest of the draft.
+7. For Stripe products nothing sells, list them with their Stripe link. Don't archive them; say which are safe to archive once the draft is published.
+8. If health.automatic_sync.on is false, offer to turn on automatic sync. With the merchant's yes, run \`npx saasfunnels ci catalog-sync --yes\` (add \`--source\` with the files from step 1). The merchant's yes is what --yes passes on: the command still has a workspace owner or admin approve the key in the browser, then saves it as a GitHub secret. Then commit the workflow file it writes on a branch, open a pull request, and give the merchant its link.
+9. Finish with a short summary: what you drafted, what's blocked and by which Funnel, what to archive in Stripe, whether automatic sync is on, and catalog_url to review and publish.
+
+Rules: You draft only. Never publish, remove a plan, or archive anything in Stripe. Match prices by Stripe lookup key, then amount and interval; if a price in code has no Stripe Price yet, say so and skip that plan. Use the names the catalog shows, not internal keys. If nothing differs and automatic sync is on, say "Your catalog matches your code and Stripe." and stop.
+${connectRule}
+${agentNameRule}
+${secretsRule}`;
+    },
+    title: "Keep my catalog in sync",
+  },
 ];
 
 /** One skill or rules file for a coding agent, with every playbook in it. */
@@ -155,7 +188,7 @@ export function funnelPlaybookFile(target: "claude-code" | "codex" | "cursor" | 
     "Use the SaaSFunnels MCP tools to build, wire up and test Funnels in this app. Connect the hosted SaaSFunnels MCP server first: https://app.saasfunnels.com/mcp. `npx saasfunnels agent install` connects it for Claude Code and Cursor.";
   if (target === "claude-code")
     return {
-      contents: `---\nname: saasfunnels-funnels\ndescription: Build, wire up and test SaaSFunnels Funnels in this app with the SaaSFunnels MCP tools. Use when asked to add a Funnel, cancellation flow, upgrade prompt or failed-payment recovery, to change or improve one, to make Funnels match the app, or to build a Funnel the app draws itself.\n---\n\n# SaaSFunnels Funnels\n\n${intro}\n\n${body}\n`,
+      contents: `---\nname: saasfunnels-funnels\ndescription: Build, wire up and test SaaSFunnels Funnels in this app with the SaaSFunnels MCP tools. Use when asked to add a Funnel, cancellation flow, upgrade prompt or failed-payment recovery, to change or improve one, to make Funnels match the app, to build a Funnel the app draws itself, or to keep the SaaSFunnels catalog in sync with this app's pricing.\n---\n\n# SaaSFunnels Funnels\n\n${intro}\n\n${body}\n`,
       path: ".claude/skills/saasfunnels-funnels/SKILL.md",
     };
   if (target === "codex")

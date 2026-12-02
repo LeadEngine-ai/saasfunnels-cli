@@ -54,7 +54,7 @@ This writes the Funnel playbooks for your agent and connects it to the hosted Sa
 - **Cursor:** adds the `saasfunnels` server to `.cursor/mcp.json` and keeps your other servers.
 - **Codex:** prints the steps to add the server in Codex's settings.
 
-Running it again is safe. Add `--no-mcp` to write only the playbooks.
+Running it again is safe. Add `--no-mcp` to write only the playbooks. The playbooks are also MCP prompts: `launch_funnel`, `add_cancellation_flow`, `recover_failed_payments`, `edit_funnel`, `improve_funnel`, `build_custom_designed_funnel`, and `sync_catalog`, which makes the Catalog match your pricing code and Stripe, drafts every fix for you to publish, and turns on automatic catalog sync.
 
 `saasfunnels mcp serve` runs a local, read-only MCP server with a Developer tools key. Agents build and edit Funnels on the hosted server.
 
@@ -94,10 +94,33 @@ the difference as a draft through the same tools the hosted MCP uses. It never
 publishes and never sends file contents. `--keep-prices <plan keys>` leaves a
 plan's prices as they are in Catalog. Saving needs a key with `funnels:author`.
 
+### Automatic catalog sync
+
+```bash
+npx saasfunnels ci catalog-sync          # set it up for this GitHub repository
+npx saasfunnels ci catalog-sync --dry-run   # print the workflow, change nothing
+```
+
+`ci catalog-sync` keeps your Catalog in step with your pricing code from then on.
+It finds your pricing files (`--source`, then `.saasfunnels/plan-sources.json`,
+then the same search as `plans discover`), writes
+`.github/workflows/saasfunnels-catalog-sync.yml`, has a workspace owner or admin
+approve a catalog sync key in the browser, and asks before saving it as the
+GitHub secret `SAASFUNNELS_CATALOG_SYNC_KEY` with GitHub CLI (`gh`). The key
+isn't printed or saved on your computer. Commit and push the workflow file to
+turn it on: pull requests that change your pricing files show the difference in
+their summary, and your default branch saves it as a Catalog draft. Nothing is
+published.
+
+It needs GitHub CLI signed in (`gh auth login`). `--yes` skips the question (a
+coding agent passes it once you've said yes), `--keep-prices <plan keys>` is
+passed on to `catalog sync`, and `--force` replaces a different workflow file
+at that path.
+
 ### GitHub Action
 
 ```yaml
-- uses: LeadEngine-ai/saasfunnels-cli/action@v0.19.0
+- uses: LeadEngine-ai/saasfunnels-cli/action@v0.20.0
   with:
     api-key: ${{ secrets.SAASFUNNELS_API_KEY }}
     cli-version: 0.8.0 # pin it; a floating version rebaselines drift

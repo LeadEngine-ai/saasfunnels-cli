@@ -118,6 +118,7 @@ describe("Funnel playbooks and setup tools (LEA-2260, LEA-2263)", () => {
       "edit_funnel",
       "improve_funnel",
       "build_custom_designed_funnel",
+      "sync_catalog",
     ]);
     const prompt = await handleSaaSFunnelsMcpMessage({
       id: 2,
@@ -136,6 +137,23 @@ describe("Funnel playbooks and setup tools (LEA-2260, LEA-2263)", () => {
       params: { arguments: {}, name: "edit_funnel" },
     });
     expect(missing?.error?.message).toBe("funnel_id is required.");
+  });
+
+  it("renders the catalog sync playbook with the shared connection rules (LEA-2401)", async () => {
+    const { getSaaSFunnelsMcpPrompt, saasFunnelsMcpPrompts } = await import("../src/mcp.js");
+    const listed = saasFunnelsMcpPrompts().find((prompt) => prompt.name === "sync_catalog")!;
+    expect(listed.title).toBe("Keep my catalog in sync");
+    expect(listed.arguments).toEqual([
+      { description: "The files that define plans and prices, if you know them.", name: "source", required: false },
+    ]);
+    const text = (getSaaSFunnelsMcpPrompt("sync_catalog", {}) as { messages: Array<{ content: { text: string } }> }).messages[0]!.content.text;
+    for (const part of ["get_catalog_drift", "accept_stripe_changes", "propose_catalog_change", "npx saasfunnels plans discover",
+      "npx saasfunnels ci catalog-sync --yes", "moves to Legacy, never removed", "Your catalog matches your code and Stripe.",
+      "https://app.saasfunnels.com/mcp", "agent_name", "never print or commit a key"])
+      expect(text).toContain(part);
+    expect(text).not.toContain("request_publish");
+    const withSource = (getSaaSFunnelsMcpPrompt("sync_catalog", { source: "lib/pricing.ts" }) as { messages: Array<{ content: { text: string } }> }).messages[0]!.content.text;
+    expect(withSource).toContain("Use these files: lib/pricing.ts.");
   });
 
   it("proposes sites read-only and keeps mapping writes behind enablement", async () => {

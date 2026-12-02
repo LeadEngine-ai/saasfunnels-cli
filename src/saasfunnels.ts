@@ -10,7 +10,8 @@ const interactiveFeatureSetup =
   !argv.includes("--json") &&
   !argv.includes("--non-interactive") &&
   (argv[0] === "setup" || (argv[0] === "features" && argv[1] === "setup") ||
-    (argv[0] === "catalog" && ["discover", "diff"].includes(argv[1] ?? "")));
+    (argv[0] === "catalog" && ["discover", "diff"].includes(argv[1] ?? "")) ||
+    (argv[0] === "ci" && argv[1] === "catalog-sync"));
 const prompts = interactiveFeatureSetup
   ? createInterface({ input: process.stdin, output: process.stdout })
   : null;
