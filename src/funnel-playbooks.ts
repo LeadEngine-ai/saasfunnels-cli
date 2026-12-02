@@ -57,7 +57,75 @@ const launchSteps = (goal: string, template?: string) => `Goal: ${goal}
 
 ${rules}`;
 
+/* One setup journey (LEA-2407, LEA-2410): the Setup page's agent path.
+   The merchant pastes one line; the agent works through every part in
+   order and asks before anything that changes Stripe, GitHub or their
+   sites. Connecting Stripe and publishing stay with the merchant. */
+const setUpSteps = (codebase?: string) => {
+  const scope =
+    codebase === "website"
+      ? "This codebase is the website. Do only Add SaaSFunnels (snippet, confirm_events) and Check your brand; the app's agent does the rest."
+      : codebase === "app"
+        ? "This codebase is the app."
+        : codebase === "both"
+          ? "This codebase has the website and the app."
+          : "Use path from get_setup_status: website, app or both.";
+  return `Goal: SaaSFunnels set up in this codebase, part by part, the way the merchant's Setup page shows it. You do the code. The merchant only signs in, opens the site or app, connects Stripe, reviews plans and publishes.
+
+${scope}
+
+Start
+1. Call get_setup_status. Keep setup_url. If path is null, ask the merchant to answer "Where do Funnels show?" in Setup (setup_url), and wait.
+2. Work through the steps in order: add, stripe, brand, funnel. Skip a part that is done or hidden, and the stripe step when it is skipped.
+3. Before each part, call report_setup_progress with that part and your agent_name. When you need the merchant, call it again with waiting_for in a few words, ask them in chat, then call get_setup_status every 30 seconds or so until the part is done.
+
+Add SaaSFunnels (add)
+4. snippet: Call get_install_status. Find the addresses this code runs on: its dev server (such as http://localhost:3000) and its production site. For each one missing from allowed_sites, ask "Add <site> to your sites?" and, on yes, call add_allowed_site with confirmed: true. Add the snippet to the root layout so it loads on every page. Its client key is publishable (NEXT_PUBLIC_SAASFUNNELS_WEB_SDK_CLIENT_KEY in Next.js). Then wait for "Open <site> once".
+5. app_users (the app only): Ask "Make a Funnel server key for your app's server?" On yes, call create_funnel_server_key with confirmed: true. Write value into .env.local as SAASFUNNELS_FUNNELS_SERVER_KEY (check .env.local is git-ignored; never NEXT_PUBLIC_). Add the route from sign_in_route at its path, using the app's own sign-in to get the user, the account ID the app uses, and that account's Stripe customer ID (cus_…) if the app stores it. Use the returned snippet, which calls the route. Then wait for "Open <site> and sign in once".
+6. confirm_events: If events are waiting, call list_mapping_gaps, read the code that sends each event, and call confirm_event_mapping with what it means. Leave an event you're unsure of for the merchant. This never blocks.
+
+Connect Stripe (stripe, the app only)
+7. connect: Only the merchant can connect Stripe. Wait for "Connect Stripe in Setup" and give them setup_url.
+8. import: SaaSFunnels imports products and prices by itself. Wait until it's done.
+9. link_customers: Tell the merchant the value (such as "41 likely matches") and ask "Link these paying customers to their accounts? This writes their account key onto each customer in Stripe." On yes, call link_stripe_customers with confirmed: true, then say how many were linked; the rest are at customers_url.
+10. read_plans: Ask "Read your plans and Features from this code? I'll add a setup key to .env.local." On yes, call create_setup_access_key with confirmed: true, write value into .env.local as SAASFUNNELS_API_KEY without printing it, and run its command here. If a key already exists, use SAASFUNNELS_API_KEY from .env.local. When read_plans needs the merchant, wait for "Review your plans and Features in Setup". Then ask "Keep your plans in sync with a GitHub Action?" On yes, run \`npx --yes saasfunnels@latest ci catalog-sync --yes\`, commit the workflow it writes on a new branch and open a pull request; give the merchant its link.
+11. payments: If payments is open, wait for "Check your payment connection in Setup".
+
+Check your brand (brand)
+12. Call get_brand_kit. Take the colors, fonts, corners and button and field sizes from this code (its Tailwind config or CSS variables, and its Button and Input components) and save them with one update_brand_kit call and its expected_revision. Then ask the merchant to check it in Setup.
+
+Publish your first Funnel (funnel)
+13. pick: Only the merchant picks. Wait for "Pick your first Funnel in Setup".
+14. opens: Find the picked draft with list_funnels and call get_launch_checklist. If its entry needs code, call propose_funnel_entry_installation, add the binding exactly as planned (hook the button, or send the event), then apply_funnel_entry and submit_funnel_entry_evidence. Call run_funnel_binding_test and wait for "Click <button> in your app once" or for the event, until get_setup_status shows opens done.
+15. publish: Never publish. Call request_publish with a short note, and wait for "Review and publish in Setup".
+
+Finish
+16. Call report_setup_progress without a part. End with two short lists: Done (each part you finished) and Needs you (each part still waiting on the merchant, with its fixUrl), then setup_url.
+
+Rules:
+- Ask before every change to Stripe, GitHub or the merchant's sites: one plain question per change, and pass confirmed: true only after they say yes in this chat. If they say no, skip it and say what's left.
+- Never publish, delete, connect Stripe or change billing for the merchant. Don't commit or push code unless they ask; a GitHub Action goes in a pull request.
+- If a tool says only an owner or admin can do this, tell the merchant and carry on with the parts you can do.
+${connectRule}
+${agentNameRule}
+${secretsRule} A key a tool returns goes straight into .env.local.`;
+};
+
 export const saasFunnelsPlaybooks: SaaSFunnelsPlaybook[] = [
+  {
+    arguments: [
+      {
+        description: "What this codebase is: app, website or both. Leave it out to use the answer in Setup.",
+        name: "codebase",
+        required: false,
+      },
+    ],
+    description:
+      "Set up SaaSFunnels in this codebase with the merchant: install code, signed-in users, events, Stripe, plans, brand and the first Funnel, asking before any change to Stripe, GitHub or their sites.",
+    name: "set_up",
+    render: (args) => setUpSteps(args.codebase?.trim().toLowerCase() || undefined),
+    title: "Set up SaaSFunnels",
+  },
   {
     arguments: [
       { description: "What the Funnel should do, in the merchant's words.", name: "goal", required: false },
@@ -188,7 +256,7 @@ export function funnelPlaybookFile(target: "claude-code" | "codex" | "cursor" | 
     "Use the SaaSFunnels MCP tools to build, wire up and test Funnels in this app. Connect the hosted SaaSFunnels MCP server first: https://app.saasfunnels.com/mcp. `npx saasfunnels agent install` connects it for Claude Code and Cursor.";
   if (target === "claude-code")
     return {
-      contents: `---\nname: saasfunnels-funnels\ndescription: Build, wire up and test SaaSFunnels Funnels in this app with the SaaSFunnels MCP tools. Use when asked to add a Funnel, cancellation flow, upgrade prompt or failed-payment recovery, to change or improve one, to make Funnels match the app, to build a Funnel the app draws itself, or to keep the SaaSFunnels catalog in sync with this app's pricing.\n---\n\n# SaaSFunnels Funnels\n\n${intro}\n\n${body}\n`,
+      contents: `---\nname: saasfunnels-funnels\ndescription: Set up SaaSFunnels, and build, wire up and test SaaSFunnels Funnels in this app with the SaaSFunnels MCP tools. Use when asked to set up SaaSFunnels, to add a Funnel, cancellation flow, upgrade prompt or failed-payment recovery, to change or improve one, to make Funnels match the app, to build a Funnel the app draws itself, or to keep the SaaSFunnels catalog in sync with this app's pricing.\n---\n\n# SaaSFunnels Funnels\n\n${intro}\n\n${body}\n`,
       path: ".claude/skills/saasfunnels-funnels/SKILL.md",
     };
   if (target === "codex")
