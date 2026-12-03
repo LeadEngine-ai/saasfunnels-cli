@@ -127,36 +127,21 @@ describe("free plans and null literals (LEA-2383)", () => {
   });
 });
 
-describe("limits shown as unlimited (LEA-2430)", () => {
-  /* SaaSFunnels' own lib/pricing.ts keeps internal soft caps on accounts and
-     Funnels but shows customers "unlimited"; the Catalog follows what
-     customers are shown. */
-  it("reads a soft cap shown as unlimited as unlimited, and keeps shown numbers", () => {
+describe("fair-use caps (LEA-2430)", () => {
+  /* SaaSFunnels' own lib/pricing.ts keeps fair-use caps on accounts and
+     Funnels and shows them as unlimited; the Catalog stores the caps. */
+  it("reads the cap a plan sets, whatever it shows customers", () => {
     const source = `export const DEFAULT_RETAINED_ACCOUNT_SOFT_LIMIT = 100_000;
-    export const DEFAULT_RETAINED_FUNNEL_SOFT_LIMIT = 1_000;
     export const SAASFUNNELS_PLANS = [
-      {
-        id: "launch",
-        name: "Launch",
-        prices: { month: { interval: "month", lookupKey: "launch_month", unitAmount: 4900 } },
-        quotas: { accounts: DEFAULT_RETAINED_ACCOUNT_SOFT_LIMIT, active_funnels: 10, events: "unlimited" },
-        quotaDisplay: { accounts: "unlimited", active_funnels: "number" },
-      },
       {
         id: "scale",
         name: "Scale",
         prices: { month: { interval: "month", lookupKey: "scale_month", unitAmount: 29900 } },
-        quotas: { accounts: DEFAULT_RETAINED_ACCOUNT_SOFT_LIMIT, active_funnels: DEFAULT_RETAINED_FUNNEL_SOFT_LIMIT },
+        quotas: { accounts: DEFAULT_RETAINED_ACCOUNT_SOFT_LIMIT, active_funnels: 1_000, events: "unlimited" },
         quotaDisplay: { accounts: "unlimited", active_funnels: "unlimited" },
       },
     ] as const;`;
-    const plans = extractSetupPricing(source, "typescript", [
-      { id: "price_launch", lookupKey: "launch_month" },
-      { id: "price_scale", lookupKey: "scale_month" },
-    ]);
-    expect(plans.map((plan) => [plan.key, plan.features])).toEqual([
-      ["launch", { accounts: "unlimited", active_funnels: 10, events: "unlimited" }],
-      ["scale", { accounts: "unlimited", active_funnels: "unlimited" }],
-    ]);
+    const [plan] = extractSetupPricing(source, "typescript", [{ id: "price_scale", lookupKey: "scale_month" }]);
+    expect(plan!.features).toEqual({ accounts: 100_000, active_funnels: 1_000, events: "unlimited" });
   });
 });
