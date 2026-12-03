@@ -38,3 +38,10 @@ export {
   SAASFUNNELS_ENV,
   SAASFUNNELS_PRODUCT_NAME,
 } from "./identity.js";
+
+/* Lets a repo check what catalog sync reads from its own pricing file
+   (LEA-2430). */
+export {
+  extractSetupPricing,
+  PricingExtractionError,
+} from "./setup-pricing.js";

@@ -105,7 +105,8 @@ npx saasfunnels ci catalog-sync --dry-run   # print the workflow, change nothing
 It finds your pricing files (`--source`, then `.saasfunnels/plan-sources.json`,
 then the same search as `plans discover`), writes
 `.github/workflows/saasfunnels-catalog-sync.yml`, has a workspace owner or admin
-approve a catalog sync key in the browser, and asks before saving it as the
+approve a catalog sync key in the browser (it waits for the approval and carries
+on once it's given), and asks before saving it as the
 GitHub secret `SAASFUNNELS_CATALOG_SYNC_KEY` with GitHub CLI (`gh`). The key
 isn't printed or saved on your computer. Commit and push the workflow file to
 turn it on: pull requests that change your pricing files show the difference in
@@ -120,7 +121,7 @@ at that path.
 ### GitHub Action
 
 ```yaml
-- uses: LeadEngine-ai/saasfunnels-cli/action@v0.22.0
+- uses: LeadEngine-ai/saasfunnels-cli/action@v0.23.0
   with:
     api-key: ${{ secrets.SAASFUNNELS_API_KEY }}
     cli-version: 0.8.0 # pin it; a floating version rebaselines drift
