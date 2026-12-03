@@ -149,6 +149,8 @@ describe("Funnel playbooks name only hosted tools (LEA-2322)", () => {
       /* The set_up playbook's parts and fields (LEA-2410). */
       "setup_url", "waiting_for", "allowed_sites", "app_users", "sign_in_route", "confirm_events", "link_customers",
       "customers_url", "read_plans",
+      /* LEA-2424: the setup code from the merchant's prompt. */
+      "setup_code",
     ]);
     const unknown = [...named].filter((word) => !hosted.has(word) && !notTools.has(word));
     expect(unknown).toEqual([]);

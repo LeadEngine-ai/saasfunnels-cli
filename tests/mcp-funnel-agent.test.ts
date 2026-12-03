@@ -140,26 +140,33 @@ describe("Funnel playbooks and setup tools (LEA-2260, LEA-2263)", () => {
     expect(missing?.error?.message).toBe("funnel_id is required.");
   });
 
-  it("renders the set_up playbook: every part in order, asks first, never publishes (LEA-2410)", async () => {
+  it("renders the set_up playbook: every part in order, one yes, never publishes (LEA-2410, LEA-2424)", async () => {
     const { getSaaSFunnelsMcpPrompt, saasFunnelsMcpPrompts } = await import("../src/mcp.js");
     const listed = saasFunnelsMcpPrompts().find((prompt) => prompt.name === "set_up")!;
     expect(listed.title).toBe("Set up SaaSFunnels");
     expect(listed.arguments).toEqual([expect.objectContaining({ name: "codebase", required: false })]);
     const text = (getSaaSFunnelsMcpPrompt("set_up", {}) as { messages: Array<{ content: { text: string } }> }).messages[0]!.content.text;
-    const order = ["snippet:", "app_users", "confirm_events:", "connect:", "import:", "link_customers:", "read_plans:", "payments:", "update_brand_kit", "pick:", "opens:", "publish:"];
+    const order = ["snippet:", "app_users (the app):", "confirm_events:", "connect:", "import:", "link_customers:", "read_plans:", "payments:", "update_brand_kit", "pick:", "opens:", "publish:"];
     const positions = order.map((word) => text.indexOf(word));
     expect(positions.every((position) => position >= 0)).toBe(true);
     expect([...positions].sort((a, b) => a - b)).toEqual(positions);
     for (const tool of ["get_setup_status", "report_setup_progress", "add_allowed_site", "create_funnel_server_key", "create_setup_access_key", "link_stripe_customers", "request_publish"])
       expect(text).toContain(tool);
     expect(text).toContain("Never publish");
-    expect(text).toContain("Ask before every change to Stripe, GitHub or the merchant's sites");
+    /* The setup code picks the workspace; the repo says what it holds;
+       one yes covers every listed change; each address is labeled. */
+    for (const part of ["setup_code", "codebase (website, app or both)", "OK to make these changes?",
+      "One yes covers the changes you listed", "add_allowed_site with part (website or app)", "paste the same prompt into that part's repo too",
+      "offer in get_setup_status", "carry on from the first part not done"])
+      expect(text).toContain(part);
+    expect(text).not.toContain("one plain question per change");
     expect(text).toContain("Done");
     expect(text).toContain("Needs you");
     expect(text).toContain("setup_url");
     expect(text).toContain("`npx --yes saasfunnels@latest ci catalog-sync --yes`");
     const website = (getSaaSFunnelsMcpPrompt("set_up", { codebase: "website" }) as { messages: Array<{ content: { text: string } }> }).messages[0]!.content.text;
-    expect(website).toContain("This codebase is the website.");
+    expect(website).toContain("The merchant says this repo holds the website.");
+    expect(text).toContain("Work out what this repo holds");
   });
 
   it("keeps the setup tools hosted, asks first, and returns a new key whole once (LEA-2410)", async () => {
@@ -194,6 +201,12 @@ describe("Funnel playbooks and setup tools (LEA-2260, LEA-2263)", () => {
       body: { confirmed: false, part: "snippet", waiting_for: "Open localhost:3000 once" },
       url: "https://app.saasfunnels.test/api/developer-tools/setup/progress",
     });
+
+    /* What the repo holds, and whether an address is the website or the app (LEA-2424). */
+    await callSaaSFunnelsMcpTool("report_setup_progress", { codebase: "both", part: "snippet" }, hosted);
+    expect(requests.at(-1)?.body).toEqual({ codebase: "both", confirmed: false, part: "snippet" });
+    await callSaaSFunnelsMcpTool("add_allowed_site", { confirmed: true, part: "website", site: "http://localhost:4321" }, hosted);
+    expect(requests.at(-1)?.body).toEqual({ confirmed: true, part: "website", site: "http://localhost:4321" });
   });
 
   it("renders the catalog sync playbook with the shared connection rules (LEA-2401)", async () => {

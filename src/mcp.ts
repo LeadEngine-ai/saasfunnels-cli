@@ -1090,19 +1090,34 @@ export function saasFunnelsMcpToolDefinitions({
       {
         annotations: readAnnotations,
         description:
-          "Where each part of Setup stands, as the merchant's Setup page shows it: path (website, app or both), mode, the connected agent, and steps add (snippet, app_users, confirm_events), stripe (connect, import, link_customers, read_plans, payments), brand and funnel (pick, opens, publish). Each part has state (done, open, todo, hidden), value, needsYou and fixUrl, a link the merchant can open. setup_url opens Setup. Call it first and after each change.",
-        inputSchema: { additionalProperties: false, properties: {}, type: "object" },
+          "Where each part of Setup stands, as the merchant's Setup page shows it: path (website, app or both), mode, the agents that joined and which one covers the website and the app (coverage), offer (a part this repo holds that the merchant didn't pick), sites (each allowed address: website or app, local, last seen), and steps add (snippet, app_users, confirm_events), stripe (connect, import, link_customers, read_plans, payments), brand and funnel (pick, opens, publish). Each part has state (done, open, todo, hidden), value, needsYou and fixUrl, a link the merchant can open. setup_url opens Setup. With setup_code from the merchant's prompt, it picks their workspace and returns the setup steps (set_up) and workspace_id. Call it first and after each change.",
+        inputSchema: {
+          additionalProperties: false,
+          properties: {
+            setup_code: {
+              description:
+                "The setup code in the prompt the merchant pasted, such as K7QM-4XWP. Hosted MCP only: it picks their workspace and returns the setup steps.",
+              type: "string",
+            },
+          },
+          type: "object",
+        },
         name: "get_setup_status",
         title: "Get Setup Status",
       },
       {
         annotations: { destructiveHint: false, idempotentHint: true, openWorldHint: false, readOnlyHint: false },
         description:
-          "Tell the merchant's Setup page which part you are working on, so it says \"Your agent is on it\", and what you are waiting for from them, so it says \"Your agent is waiting for this\". Report when you start each part and whenever you wait for the merchant; report without a part when you finish.",
+          "Tell the merchant's Setup page what this repo holds (codebase), which part you are working on, so it says \"Your agent is on it\", and what you are waiting for from them, so it says \"Your agent is waiting for this\". Send codebase with your first report. Report when you start each part and whenever you wait for the merchant; report without a part when you finish.",
         inputSchema: {
           additionalProperties: false,
           properties: {
             agent_name: agentNameSchema,
+            codebase: {
+              description: "What this repo holds: the website, the app (where customers sign in), or both. Send it with your first report.",
+              enum: ["website", "app", "both"],
+              type: "string",
+            },
             part: {
               description: "The part from get_setup_status, or brand. Leave it out when you're done.",
               enum: [
@@ -1133,6 +1148,11 @@ export function saasFunnelsMcpToolDefinitions({
           properties: {
             agent_name: agentNameSchema,
             confirmed: confirmedSchema,
+            part: {
+              description: "Whether this address is the website or the app, so Setup checks each one on its own.",
+              enum: ["website", "app"],
+              type: "string",
+            },
             site: { description: "The site address, with http:// or https://.", type: "string" },
           },
           required: ["site", "confirmed"],
@@ -2943,11 +2963,17 @@ export async function callSaaSFunnelsMcpTool(
     if (name === "report_setup_progress") {
       const part = stringArg(args, "part");
       const waitingFor = stringArg(args, "waiting_for");
+      const codebase = stringArg(args, "codebase");
       return result(
         await developerPost(
           "/api/developer-tools/setup/progress",
           args,
-          { ...setupAgentFields(args), part: part ?? null, ...(waitingFor ? { waiting_for: waitingFor } : {}) },
+          {
+            ...setupAgentFields(args),
+            part: part ?? null,
+            ...(waitingFor ? { waiting_for: waitingFor } : {}),
+            ...(codebase ? { codebase } : {}),
+          },
           options,
           "developer:read",
         ),
@@ -2960,7 +2986,7 @@ export async function callSaaSFunnelsMcpTool(
         await developerPost(
           "/api/developer-tools/setup/allowed-sites",
           args,
-          { ...setupAgentFields(args), site },
+          { ...setupAgentFields(args), site, ...(stringArg(args, "part") ? { part: stringArg(args, "part") } : {}) },
           options,
           "setup:write",
         ),
