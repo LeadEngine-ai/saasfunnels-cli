@@ -369,6 +369,21 @@ export function extractSetupPricing(
             access === true && previous !== undefined ? previous : access;
         }
       }
+      // Customers see what the plan shows, not an internal soft cap behind
+      // it: a limit shown as "unlimited" (quotaDisplay: { accounts:
+      // "unlimited" } beside accounts: 100_000) is unlimited in the Catalog.
+      for (const field of ["quotaDisplay", "limitDisplay", "displayQuotas"]) {
+        const display = object(row[field]);
+        if (!display) continue;
+        for (const [feature, shown] of Object.entries(display))
+          if (
+            shown === "unlimited" &&
+            safeKey(feature) &&
+            safeProperty(feature) &&
+            typeof features[feature] === "number"
+          )
+            features[feature] = "unlimited";
+      }
       const rawPrices = Array.isArray(row.prices)
         ? row.prices
         : object(row.prices)

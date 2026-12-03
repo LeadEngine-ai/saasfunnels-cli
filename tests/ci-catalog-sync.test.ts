@@ -182,26 +182,52 @@ describe("saasfunnels ci catalog-sync", () => {
     expect(server.fetch).not.toHaveBeenCalled();
     expect(await readFile(join(cwd, CATALOG_SYNC_WORKFLOW_PATH), "utf8")).toContain("name: SaaSFunnels catalog sync");
 
-    /* --yes runs on: the same workflow is already set up, and an agent's run
-       waits for approval, then picks up the same code next time. */
-    const agent = await runSaaSFunnelsCli(["ci", "catalog-sync", "--source", "lib/pricing.ts", "--yes"], { cwd, env, fetch: server.fetch, runCommand: gh.run, sleep });
-    expect(agent.exitCode).toBe(2);
-    expect(agent.stdout).toContain("is already set up");
-    expect(agent.stdout).toContain("BCDF-GHJK");
-    expect(agent.stderr).toContain("then run the same command again");
-    await expect(stat(join(cwd, ".saasfunnels", "login-pending.json"))).rejects.toThrow();
-
-    const resumed = api([{ body: { api_key: key, workspace: { name: "Acme" } } }]);
+    /* --yes runs on: the same workflow is already set up, and the run waits
+       for the approval and finishes on its own, with no rerun (LEA-2430). */
+    const resumed = api([
+      { status: 400, body: { error: "authorization_pending" } },
+      { status: 400, body: { error: "authorization_pending" } },
+      { body: { api_key: key, workspace: { name: "Acme" } } },
+    ]);
     const done = await runSaaSFunnelsCli(["ci", "catalog-sync", "--source", "lib/pricing.ts", "--yes", "--json"], {
       cwd, env, fetch: resumed.fetch, runCommand: gh.run, sleep,
     });
     expect(done.exitCode).toBe(0);
-    expect(resumed.calls.some((call) => call.path === "/api/cli/auth/device")).toBe(false);
+    expect(done.stdout).toContain("BCDF-GHJK");
+    expect(resumed.calls.filter((call) => call.path === "/api/cli/auth/device")).toHaveLength(1);
+    await expect(stat(join(cwd, ".saasfunnels", "catalog-sync-pending.json"))).rejects.toThrow();
     const last = JSON.parse(done.stdout.trim().split("\n").pop()!);
     expect(last).toMatchObject({ event: "catalog_sync_ready", ok: true, repository: "acme/app", secret: { saved: true } });
     expect(done.stdout).not.toContain(key);
   });
 
+
+  it("gives an expired approval code one fresh code and keeps waiting (LEA-2430)", async () => {
+    const server = api([
+      { status: 400, body: { error: "expired_token" } },
+      { status: 400, body: { error: "authorization_pending" } },
+      { body: { api_key: key, workspace: { name: "Acme" } } },
+    ]);
+    const gh = commands({ cwd: () => cwd });
+    const done = await runSaaSFunnelsCli(["ci", "catalog-sync", "--source", "lib/pricing.ts", "--yes"], {
+      cwd, env, fetch: server.fetch, runCommand: gh.run, sleep,
+    });
+    expect(done.exitCode).toBe(0);
+    expect(done.stdout).toContain("That code expired, so here's a new one.");
+    expect(server.calls.filter((call) => call.path === "/api/cli/auth/device")).toHaveLength(2);
+    expect(gh.calls.some((call) => call.args.slice(0, 3).join(" ") === "gh secret set")).toBe(true);
+
+    const again = api([
+      { status: 400, body: { error: "expired_token" } },
+      { status: 400, body: { error: "expired_token" } },
+    ]);
+    const expired = await runSaaSFunnelsCli(["ci", "catalog-sync", "--source", "lib/pricing.ts", "--yes"], {
+      cwd, env, fetch: again.fetch, runCommand: gh.run, sleep,
+    });
+    expect(expired.exitCode).toBe(1);
+    expect(expired.stderr).toContain("The approval code expired.");
+    expect(again.calls.filter((call) => call.path === "/api/cli/auth/device")).toHaveLength(2);
+  });
   it("stops when the merchant says no, and never overwrites a different workflow without --force", async () => {
     const server = api();
     const declined = await runSaaSFunnelsCli(["ci", "catalog-sync", "--source", "lib/pricing.ts"], {
