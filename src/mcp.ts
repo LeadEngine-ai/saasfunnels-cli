@@ -1363,12 +1363,13 @@ export function saasFunnelsMcpToolDefinitions({
         readOnlyHint: true,
       },
       description:
-        "Simulate one account against up to eight current published Funnels through the production decision evaluator. Returns eligibility and suppression explanations without enrollment, delivery, identity mutation, or runtime writes.",
+        "Simulate one account against up to eight Funnels through the production decision evaluator: each published version and its current unpublished draft (a draft's summary starts \"Draft, not published yet\"). Pass funnel_id to check one Funnel. Returns eligibility and suppression explanations without enrollment, delivery, identity mutation, or runtime writes.",
       inputSchema: {
         additionalProperties: false,
         properties: {
           account_id: { type: "string" },
           api_base_url: apiBaseUrlSchema,
+          funnel_id: { description: "Check only this Funnel, published or draft.", type: "string" },
         },
         required: ["account_id"],
         type: "object",
@@ -2904,9 +2905,10 @@ export async function callSaaSFunnelsMcpTool(
       const accountId = stringArg(args, "account_id");
       if (!accountId)
         throw new McpProtocolError(-32602, "account_id is required.");
+      const funnelId = stringArg(args, "funnel_id");
       return result(
         await developerGet(
-          `/api/developer-tools/accounts/${encodeURIComponent(accountId)}/funnel-fit`,
+          `/api/developer-tools/accounts/${encodeURIComponent(accountId)}/funnel-fit${funnelId ? `?funnel_id=${encodeURIComponent(funnelId)}` : ""}`,
           args,
           options,
         ),
