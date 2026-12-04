@@ -103,6 +103,7 @@ describe("SaaSFunnels MCP server", () => {
       "propose_catalog_change",
       "report_setup_progress",
       "request_publish",
+      "retry_lead_delivery",
       "review_offer_terms",
       "run_funnel_binding_test",
       "run_funnel_test",
@@ -312,6 +313,12 @@ describe("SaaSFunnels MCP server", () => {
     await callSaaSFunnelsMcpTool("send_route_test", { destination_id: destinationId, funnel_id: funnelId }, options);
     await callSaaSFunnelsMcpTool("set_funnel_alerts", { funnel_id: funnelId, kind: "display_failure", on: true }, options);
     await callSaaSFunnelsMcpTool("create_image_upload", { byte_length: 2048, content_type: "image/png" }, options);
+    await callSaaSFunnelsMcpTool("list_failed_lead_deliveries", { funnel_id: funnelId }, options);
+    await callSaaSFunnelsMcpTool(
+      "retry_lead_delivery",
+      { delivery_id: destinationId, expected_replay_count: 0, funnel_id: funnelId, lead_id: funnelId },
+      options,
+    );
     const base = "https://app.saasfunnels.test/api/developer-tools/funnels";
     expect(calls.map(({ method, url }) => `${method} ${url}`)).toEqual([
       `POST ${base}/${funnelId}/integrations`,
@@ -319,7 +326,10 @@ describe("SaaSFunnels MCP server", () => {
       `POST ${base}/${funnelId}/integrations/test`,
       `POST ${base}/${funnelId}/integrations/alerts`,
       `POST ${base}/images/uploads`,
+      `GET ${base}/${funnelId}/integrations/deliveries`,
+      `POST ${base}/${funnelId}/integrations/deliveries`,
     ]);
+    expect(calls[6]!.body).toEqual({ delivery_id: destinationId, expected_replay_count: 0, lead_id: funnelId });
     expect(calls[0]!.body).toEqual({
       expected_revision: 2,
       kind: "leads",
@@ -562,6 +572,7 @@ describe("SaaSFunnels MCP server", () => {
       "propose_brand_kit",
       "list_funnel_images",
       "get_funnel_integrations",
+      "list_failed_lead_deliveries",
       "get_publish_request",
       "get_offer_catalog",
       "get_catalog_drift",
