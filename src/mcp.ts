@@ -99,6 +99,8 @@ export const saasFunnelsMcpToolCapabilityIds = {
   get_publish_request: "funnel.draft.check",
   save_funnel_routes: "funnel.draft.author",
   send_route_test: "funnel.draft.author",
+  list_failed_lead_deliveries: "funnel.draft.check",
+  retry_lead_delivery: "funnel.draft.author",
   set_answer_delivery: "funnel.draft.author",
   set_funnel_alerts: "funnel.draft.author",
   render_funnel: "funnel.draft.check",
@@ -420,6 +422,8 @@ export const wholeDataToolNames = new Set([
   "review_offer_terms",
   "run_funnel_test",
   "save_funnel_routes",
+  "list_failed_lead_deliveries",
+  "retry_lead_delivery",
   "send_route_test",
   "set_answer_delivery",
   "set_funnel_alerts",
@@ -826,6 +830,8 @@ const hostedWorkspaceToolNames = new Set([
   "run_funnel_binding_test",
   "run_funnel_test",
   "save_funnel_routes",
+  "list_failed_lead_deliveries",
+  "retry_lead_delivery",
   "send_route_test",
   "set_answer_delivery",
   "set_funnel_alerts",
@@ -1580,6 +1586,14 @@ export function saasFunnelsMcpToolDefinitions({
     {
       annotations: readOnly,
       description:
+        "The Funnel's Lead deliveries from the last week that didn't reach a tool (Attio, webhooks, CRMs, email), each with the reason in plain words. One that can be sent again carries retry: pass its lead_id, delivery_id and expected_replay_count to retry_lead_delivery.",
+      inputSchema: funnelIdInput("Funnel ID."),
+      name: "list_failed_lead_deliveries",
+      title: "List Failed Lead Deliveries",
+    },
+    {
+      annotations: readOnly,
+      description:
         "The Funnel's latest publish request from request_publish and the merchant's answer: pending (waiting in Studio), published (approved by publishing), declined, or replaced by a newer request.",
       inputSchema: funnelIdInput("Funnel ID."),
       name: "get_publish_request",
@@ -2098,6 +2112,30 @@ export function saasFunnelsMcpToolDefinitions({
         },
         name: "send_route_test",
         title: "Send Route Test",
+      },
+      {
+        annotations: {
+          destructiveHint: false,
+          idempotentHint: true,
+          openWorldHint: true,
+          readOnlyHint: false,
+        },
+        description:
+          "Send one failed Lead delivery from list_failed_lead_deliveries again, as Studio's Retry does. Sending the same retry twice sends it once; a stale expected_replay_count is refused, so list the deliveries again.",
+        inputSchema: {
+          additionalProperties: false,
+          properties: {
+            api_base_url: apiBaseUrlSchema,
+            delivery_id: { type: "string" },
+            expected_replay_count: { minimum: 0, type: "integer" },
+            funnel_id: { type: "string" },
+            lead_id: { type: "string" },
+          },
+          required: ["funnel_id", "lead_id", "delivery_id", "expected_replay_count"],
+          type: "object",
+        },
+        name: "retry_lead_delivery",
+        title: "Retry Lead Delivery",
       },
       {
         annotations: {
@@ -3372,6 +3410,48 @@ export async function callSaaSFunnelsMcpTool(
           `/api/developer-tools/funnels/design-reference${topic ? `?topic=${encodeURIComponent(topic)}` : ""}`,
           args,
           options,
+        ),
+      );
+    }
+    if (name === "list_failed_lead_deliveries") {
+      const funnelId = uuidArg(args, "funnel_id", true);
+      return result(
+        await developerGet(
+          `/api/developer-tools/funnels/${encodeURIComponent(funnelId)}/integrations/deliveries`,
+          args,
+          options,
+        ),
+      );
+    }
+    if (name === "retry_lead_delivery") {
+      if (!options.allowFunnelWrites)
+        throw new McpToolExecutionError("Funnel draft writes are disabled.", {
+          enablement:
+            "The local MCP server is read-only. Connect the hosted SaaSFunnels MCP server (https://app.saasfunnels.com/mcp) to change Funnels.",
+          error: "Funnel draft writes are disabled by default.",
+          ok: false,
+          required_scope: "funnels:author",
+          schema_version: DEVELOPER_TOOLS_CONTRACT_SCHEMA_VERSION,
+        });
+      const funnelId = uuidArg(args, "funnel_id", true);
+      const count = args.expected_replay_count;
+      if (typeof count !== "number" || !Number.isInteger(count) || count < 0)
+        throw new McpToolExecutionError("expected_replay_count must be a whole number from list_failed_lead_deliveries.", {
+          error: "expected_replay_count is invalid.",
+          ok: false,
+          schema_version: DEVELOPER_TOOLS_CONTRACT_SCHEMA_VERSION,
+        });
+      return result(
+        await developerPost(
+          `/api/developer-tools/funnels/${encodeURIComponent(funnelId)}/integrations/deliveries`,
+          args,
+          {
+            delivery_id: uuidArg(args, "delivery_id", true),
+            expected_replay_count: count,
+            lead_id: uuidArg(args, "lead_id", true),
+          },
+          options,
+          "funnels:author",
         ),
       );
     }
