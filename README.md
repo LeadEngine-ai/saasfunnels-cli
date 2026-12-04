@@ -121,7 +121,7 @@ at that path.
 ### GitHub Action
 
 ```yaml
-- uses: LeadEngine-ai/saasfunnels-cli/action@v0.24.0
+- uses: LeadEngine-ai/saasfunnels-cli/action@v0.25.0
   with:
     api-key: ${{ secrets.SAASFUNNELS_API_KEY }}
     cli-version: 0.8.0 # pin it; a floating version rebaselines drift
