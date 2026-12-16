@@ -1682,7 +1682,7 @@ export function saasFunnelsMcpToolDefinitions({
           readOnlyHint: false,
         },
         description:
-          "Apply up to 16 edit commands to a Funnel draft as one batch: all are checked first and nothing saves if any is refused. Get command shapes from get_funnel_command_schema and the current revision from get_funnel_state. The merchant sees the batch in Studio and can undo it there. Never publishes or deletes.",
+          "Apply up to 16 edit commands to a Funnel draft as one batch: all are checked before saving. After a save error, reread the current revision and reconcile any changes already saved. Get command shapes from get_funnel_command_schema and the current revision from get_funnel_state. The merchant sees the batch in Studio and can undo it there. Never publishes or deletes.",
         inputSchema: {
           additionalProperties: false,
           properties: {
@@ -3744,7 +3744,7 @@ export async function handleSaaSFunnelsMcpMessage(
           },
         },
         instructions:
-          "Use SaaSFunnels MCP to build, wire up and test Funnels in this app: start with list_funnel_templates and create_funnel_draft, edit with apply_funnel_changes, check with get_launch_checklist and validate_funnel_draft, and hand the merchant the Studio link to publish. The prompts list has step-by-step playbooks. It also validates revenue event payloads, plans Funnel entries and reads setup/readiness context. Live reads require SAASFUNNELS_API_KEY with developer:read scope. Versioned Funnel draft writes require explicit enablement and funnels:author scope; MCP cannot publish. Setup smoke sends require explicit enablement and SAASFUNNELS_INGEST_API_KEY.",
+          "Use SaaSFunnels MCP to build, wire up and test Funnels in this app. Follow the requested goal. A Studio link or existing draft means check workspace access, read get_funnel_state and get_funnel_definition and edit only that revision. Never create a replacement. For a new native experience start blank with create_funnel_draft and omit template_key. Use list_funnel_templates only for starter selection. Retry creation with the same request_key. Edit with apply_funnel_changes, check with get_launch_checklist and validate_funnel_draft, and hand the merchant the Studio link to publish. The prompts list has step-by-step playbooks. It also validates revenue event payloads, plans Funnel entries and reads setup/readiness context. Live reads require SAASFUNNELS_API_KEY with developer:read scope. Versioned Funnel draft writes require explicit enablement and funnels:author scope; MCP cannot publish. Setup smoke sends require explicit enablement and SAASFUNNELS_INGEST_API_KEY.",
         protocolVersion: mcpProtocolVersion,
         serverInfo: {
           name: SAASFUNNELS_PRODUCT_NAME.toLowerCase(),
