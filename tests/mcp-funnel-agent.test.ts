@@ -373,6 +373,48 @@ describe("Studio continuity across agent sessions", () => {
     expect(await render({ goal, studio_url: link.replace(funnelId, requestKey) })).toMatch(/^Stop/);
   });
 
+  it.each(["launch_funnel", "build_custom_designed_funnel"])(
+    "does not create a second draft from a direct Studio address in %s", async (name) => {
+      const direct = "/app/funnels/" + funnelId + "?tab=build";
+      for (const value of [direct, "https://app.saasfunnels.com" + direct, "/api/workspaces/open"]) {
+        const text = await render({ goal: "Update " + value }, name);
+        expect(text).toMatch(/^Stop/);
+        expect(text).not.toContain("create_funnel_draft");
+      }
+    },
+  );
+
+  it("checks the configured origin even when a prompt supplies a competing API origin", async () => {
+    const { handleSaaSFunnelsMcpMessage } = await import("../src/mcp.js");
+    const host = "http://127.0.0.1:4000";
+    const previewLink = link.replace("https://app.saasfunnels.com", host);
+    const request = async (goal: string) => {
+      const response = await handleSaaSFunnelsMcpMessage({
+        id: 1, jsonrpc: "2.0", method: "prompts/get",
+        params: { name: "launch_funnel", arguments: { goal, api_base_url: "https://app.saasfunnels.com" } },
+      }, { env: { SAASFUNNELS_API_BASE_URL: host + "/" } });
+      return response;
+    };
+    expect((await request(previewLink))?.result).toMatchObject({
+      messages: [{ content: { text: expect.stringContaining("Reopen only Funnel " + funnelId) } }],
+    });
+    expect((await request(link))?.result).toMatchObject({
+      messages: [{ content: { text: expect.stringMatching(/^Stop/) } }],
+    });
+    expect((await request("x".repeat(2000) + " " + previewLink))?.error?.code).toBe(-32602);
+  });
+
+  it.each(["launch_funnel", "edit_funnel", "build_custom_designed_funnel"])(
+    "uses the trusted Studio origin in %s", async (name) => {
+      const { getSaaSFunnelsMcpPrompt } = await import("../src/mcp.js");
+      const preview = "https://preview.example";
+      const studio_url = link.replace("https://app.saasfunnels.com", preview);
+      const args = { studio_url, funnel_id: funnelId, change: "Shorten the title" };
+      expect(getSaaSFunnelsMcpPrompt(name, args, preview).messages[0]!.content.text).toContain(workspace);
+      expect(getSaaSFunnelsMcpPrompt(name, args).messages[0]!.content.text).toMatch(/^Stop/);
+    },
+  );
+
   it("rejects a conflicting edit ID and preserves the target of a native edit", async () => {
     expect(await render({ studio_url: link, funnel_id: requestKey, change: "Edit" }, "edit_funnel")).toMatch(/^Stop/);
     const native = await render({ studio_url: link, renderer: "app" }, "build_custom_designed_funnel");

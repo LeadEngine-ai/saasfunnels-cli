@@ -3699,7 +3699,7 @@ export function saasFunnelsMcpPrompts() {
   }));
 }
 
-export function getSaaSFunnelsMcpPrompt(name: string, args: JsonObject) {
+export function getSaaSFunnelsMcpPrompt(name: string, args: JsonObject, configuredBaseUrl: string = defaultApiBaseUrl) {
   const playbook = saasFunnelsPlaybooks.find((candidate) => candidate.name === name);
   if (!playbook) throw new McpProtocolError(-32602, `Unknown prompt "${name}".`);
   const values: Record<string, string | undefined> = {};
@@ -3707,13 +3707,16 @@ export function getSaaSFunnelsMcpPrompt(name: string, args: JsonObject) {
     const value = args[argument.name];
     if (argument.required && (typeof value !== "string" || !value.trim()))
       throw new McpProtocolError(-32602, `${argument.name} is required.`);
-    values[argument.name] = typeof value === "string" ? value.slice(0, 2_000) : undefined;
+    // Match the hosted argument limit. Truncating a goal can turn an edit into a new draft.
+    if (value !== undefined && (typeof value !== "string" || value.length > 2_000))
+      throw new McpProtocolError(-32602, `${argument.name} must be a string of at most 2000 characters.`);
+    values[argument.name] = value;
   }
   return {
     description: playbook.description,
     messages: [
       {
-        content: { text: playbook.render(values), type: "text" },
+        content: { text: playbook.render(values, configuredBaseUrl), type: "text" },
         role: "user",
       },
     ],
@@ -3764,7 +3767,7 @@ export async function handleSaaSFunnelsMcpMessage(
       const params = parseArgs(request.params);
       return successResponse(
         id,
-        getSaaSFunnelsMcpPrompt(stringArg(params, "name") ?? "", parseArgs(params.arguments)),
+        getSaaSFunnelsMcpPrompt(stringArg(params, "name") ?? "", parseArgs(params.arguments), apiBaseUrl(options)),
       );
     }
 
