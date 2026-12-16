@@ -337,3 +337,98 @@ describe("step renders (LEA-2279)", () => {
     expect(JSON.stringify(result.structuredContent)).not.toContain("iVBORw0KGgo=");
   });
 });
+
+describe("Studio continuity across agent sessions", () => {
+  const workspace = "feeb0202-674a-45bc-a537-6d1fc79fcbcb";
+  const link = "https://app.saasfunnels.com/api/workspaces/open?" +
+    new URLSearchParams({ next: "/app/funnels/" + funnelId + "?tab=build", workspace });
+  async function render(args: Record<string, string>, name = "launch_funnel") {
+    const { getSaaSFunnelsMcpPrompt } = await import("../src/mcp.js");
+    return getSaaSFunnelsMcpPrompt(name, args).messages[0]!.content.text;
+  }
+
+  it.each(["Shorten my announcement modal", "Edit my feedback drawer", "Try two headline variations"])(
+    "keeps a specific request on the supplied draft — %s", async (goal) => {
+      const text = await render({ goal, studio_url: link });
+      for (const part of [goal, workspace, funnelId, "list_workspaces", "get_funnel_state",
+        "get_funnel_definition", "expected_draft_revision", "preserve manual edits",
+        "get_launch_checklist", "get_funnel_results", "published version"]) expect(text).toContain(part);
+      expect(text).not.toMatch(/create_funnel_draft|list_funnel_templates|propose_funnel_entry_installation/);
+    },
+  );
+
+  it.each(["", "not a link", link.replace("app.saasfunnels.com", "other.example"),
+    link + "&workspace=" + workspace, link.replace(funnelId, "missing"),
+    link.replace("app%2Ffunnels", "app%2Fsettings")])("stops on an invalid target %s", async (studio_url) => {
+    const text = await render({ studio_url });
+    expect(text).toMatch(/^Stop/);
+    expect(text).not.toContain("create_funnel_draft");
+  });
+
+  it("resumes a pasted Studio link and stops for competing links", async () => {
+    const goal = "Change the question in " + link;
+    expect(await render({ goal })).not.toContain("create_funnel_draft");
+    expect(await render({ goal })).toContain("Reopen only Funnel " + funnelId);
+    expect(await render({ goal: goal + " or " + link.replace(funnelId, requestKey) })).toMatch(/^Stop/);
+    expect(await render({ goal, studio_url: link.replace(funnelId, requestKey) })).toMatch(/^Stop/);
+  });
+
+  it.each(["launch_funnel", "build_custom_designed_funnel"])(
+    "does not create a second draft from a direct Studio address in %s", async (name) => {
+      const direct = "/app/funnels/" + funnelId + "?tab=build";
+      for (const value of [direct, "https://app.saasfunnels.com" + direct, "/api/workspaces/open"]) {
+        const text = await render({ goal: "Update " + value }, name);
+        expect(text).toMatch(/^Stop/);
+        expect(text).not.toContain("create_funnel_draft");
+      }
+    },
+  );
+
+  it("checks the configured origin even when a prompt supplies a competing API origin", async () => {
+    const { handleSaaSFunnelsMcpMessage } = await import("../src/mcp.js");
+    const host = "http://127.0.0.1:4000";
+    const previewLink = link.replace("https://app.saasfunnels.com", host);
+    const request = async (goal: string) => {
+      const response = await handleSaaSFunnelsMcpMessage({
+        id: 1, jsonrpc: "2.0", method: "prompts/get",
+        params: { name: "launch_funnel", arguments: { goal, api_base_url: "https://app.saasfunnels.com" } },
+      }, { env: { SAASFUNNELS_API_BASE_URL: host + "/" } });
+      return response;
+    };
+    expect((await request(previewLink))?.result).toMatchObject({
+      messages: [{ content: { text: expect.stringContaining("Reopen only Funnel " + funnelId) } }],
+    });
+    expect((await request(link))?.result).toMatchObject({
+      messages: [{ content: { text: expect.stringMatching(/^Stop/) } }],
+    });
+    expect((await request("x".repeat(2000) + " " + previewLink))?.error?.code).toBe(-32602);
+  });
+
+  it.each(["launch_funnel", "edit_funnel", "build_custom_designed_funnel"])(
+    "uses the trusted Studio origin in %s", async (name) => {
+      const { getSaaSFunnelsMcpPrompt } = await import("../src/mcp.js");
+      const preview = "https://preview.example";
+      const studio_url = link.replace("https://app.saasfunnels.com", preview);
+      const args = { studio_url, funnel_id: funnelId, change: "Shorten the title" };
+      expect(getSaaSFunnelsMcpPrompt(name, args, preview).messages[0]!.content.text).toContain(workspace);
+      expect(getSaaSFunnelsMcpPrompt(name, args).messages[0]!.content.text).toMatch(/^Stop/);
+    },
+  );
+
+  it("rejects a conflicting edit ID and preserves the target of a native edit", async () => {
+    expect(await render({ studio_url: link, funnel_id: requestKey, change: "Edit" }, "edit_funnel")).toMatch(/^Stop/);
+    const native = await render({ studio_url: link, renderer: "app" }, "build_custom_designed_funnel");
+    expect(native).toContain(funnelId);
+    expect(native).not.toContain("create_funnel_draft");
+  });
+
+  it("separates an explicit hosted offer from a new embedded draft", async () => {
+    const hosted = await render({ template: "self_liquidating" });
+    expect(hosted).toContain("fulfillment");
+    expect(hosted).not.toMatch(/get_install_status|apply_funnel_entry|run_funnel_binding_test/);
+    const embedded = await render({ goal: "Make a feedback drawer" });
+    expect(embedded).toContain("same request_key");
+    expect(embedded).toContain("run_funnel_binding_test");
+    expect(embedded).not.toContain("self_liquidating");
+  });
+});

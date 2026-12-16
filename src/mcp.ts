@@ -1682,7 +1682,7 @@ export function saasFunnelsMcpToolDefinitions({
           readOnlyHint: false,
         },
         description:
-          "Apply up to 16 edit commands to a Funnel draft as one batch: all are checked first and nothing saves if any is refused. Get command shapes from get_funnel_command_schema and the current revision from get_funnel_state. The merchant sees the batch in Studio and can undo it there. Never publishes or deletes.",
+          "Apply up to 16 edit commands to a Funnel draft as one batch: all are checked before saving. After a save error, reread the current revision and reconcile any changes already saved. Get command shapes from get_funnel_command_schema and the current revision from get_funnel_state. The merchant sees the batch in Studio and can undo it there. Never publishes or deletes.",
         inputSchema: {
           additionalProperties: false,
           properties: {
@@ -3699,7 +3699,7 @@ export function saasFunnelsMcpPrompts() {
   }));
 }
 
-export function getSaaSFunnelsMcpPrompt(name: string, args: JsonObject) {
+export function getSaaSFunnelsMcpPrompt(name: string, args: JsonObject, configuredBaseUrl: string = defaultApiBaseUrl) {
   const playbook = saasFunnelsPlaybooks.find((candidate) => candidate.name === name);
   if (!playbook) throw new McpProtocolError(-32602, `Unknown prompt "${name}".`);
   const values: Record<string, string | undefined> = {};
@@ -3707,13 +3707,16 @@ export function getSaaSFunnelsMcpPrompt(name: string, args: JsonObject) {
     const value = args[argument.name];
     if (argument.required && (typeof value !== "string" || !value.trim()))
       throw new McpProtocolError(-32602, `${argument.name} is required.`);
-    values[argument.name] = typeof value === "string" ? value.slice(0, 2_000) : undefined;
+    // Match the hosted argument limit. Truncating a goal can turn an edit into a new draft.
+    if (value !== undefined && (typeof value !== "string" || value.length > 2_000))
+      throw new McpProtocolError(-32602, `${argument.name} must be a string of at most 2000 characters.`);
+    values[argument.name] = value;
   }
   return {
     description: playbook.description,
     messages: [
       {
-        content: { text: playbook.render(values), type: "text" },
+        content: { text: playbook.render(values, configuredBaseUrl), type: "text" },
         role: "user",
       },
     ],
@@ -3744,7 +3747,7 @@ export async function handleSaaSFunnelsMcpMessage(
           },
         },
         instructions:
-          "Use SaaSFunnels MCP to build, wire up and test Funnels in this app: start with list_funnel_templates and create_funnel_draft, edit with apply_funnel_changes, check with get_launch_checklist and validate_funnel_draft, and hand the merchant the Studio link to publish. The prompts list has step-by-step playbooks. It also validates revenue event payloads, plans Funnel entries and reads setup/readiness context. Live reads require SAASFUNNELS_API_KEY with developer:read scope. Versioned Funnel draft writes require explicit enablement and funnels:author scope; MCP cannot publish. Setup smoke sends require explicit enablement and SAASFUNNELS_INGEST_API_KEY.",
+          "Use SaaSFunnels MCP to build, wire up and test Funnels in this app. Follow the requested goal. A Studio link or existing draft means check workspace access, read get_funnel_state and get_funnel_definition and edit only that revision. Never create a replacement. For a new native experience start blank with create_funnel_draft and omit template_key. Use list_funnel_templates only for starter selection. Retry creation with the same request_key. Edit with apply_funnel_changes, check with get_launch_checklist and validate_funnel_draft, and hand the merchant the Studio link to publish. The prompts list has step-by-step playbooks. It also validates revenue event payloads, plans Funnel entries and reads setup/readiness context. Live reads require SAASFUNNELS_API_KEY with developer:read scope. Versioned Funnel draft writes require explicit enablement and funnels:author scope; MCP cannot publish. Setup smoke sends require explicit enablement and SAASFUNNELS_INGEST_API_KEY.",
         protocolVersion: mcpProtocolVersion,
         serverInfo: {
           name: SAASFUNNELS_PRODUCT_NAME.toLowerCase(),
@@ -3764,7 +3767,7 @@ export async function handleSaaSFunnelsMcpMessage(
       const params = parseArgs(request.params);
       return successResponse(
         id,
-        getSaaSFunnelsMcpPrompt(stringArg(params, "name") ?? "", parseArgs(params.arguments)),
+        getSaaSFunnelsMcpPrompt(stringArg(params, "name") ?? "", parseArgs(params.arguments), apiBaseUrl(options)),
       );
     }
 

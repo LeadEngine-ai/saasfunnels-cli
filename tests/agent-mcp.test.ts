@@ -139,9 +139,9 @@ describe("Funnel playbooks name only hosted tools (LEA-2322)", () => {
     const named = new Set(text.match(/\b[a-z]+(?:_[a-z]+)+\b/g) ?? []);
     /* Words with underscores that aren't tool names: fields, commands, values. */
     const notTools = new Set([
-      "agent_name", "approve_url", "custom_html", "draft_revision", "expected_revision", "corner_style",
+      "expected_draft_revision", "agent_name", "approve_url", "custom_html", "draft_revision", "expected_revision", "corner_style",
       "how_often", "needs_feature_with_limit", "not_applied", "plan_map", "ready_to_publish", "request_key",
-      "set_custom_css", "set_drawn_by_app", "studio_url", "template_key", "feature_key", "variant_key",
+      "compose_steps", "set_trigger", "set_v2_semantics", "set_custom_css", "set_drawn_by_app", "studio_url", "template_key", "feature_key", "variant_key",
       "viewed_no_action", "workspace_id", "funnel_id", "cancellation_save", "failed_payment_recovery",
       "settings_url", "set_experiment", "drop_off", "build_custom_designed_funnel", "pause_days",
       /* The catalog playbook's fields from get_catalog_drift (LEA-2401). */
@@ -162,11 +162,33 @@ describe("Funnel playbooks name only hosted tools (LEA-2322)", () => {
     expect(text).not.toContain("enable-funnel-writes");
   });
 
+  it.each([
+    { goal: "Use project activity to ask the owner who to invite", renderer: undefined },
+    { goal: "Let an admin choose a delivery time from calendar availability", renderer: "app" },
+  ])("starts native work blank for $goal", ({ goal, renderer }) => {
+    const custom = saasFunnelsPlaybooks.find((item) => item.name === "build_custom_designed_funnel")!;
+    const text = custom.render({ goal, renderer });
+    expect(text).toContain(goal);
+    expect(text).not.toMatch(/list_funnel_templates|render_funnel/);
+    for (const step of ["create_funnel_draft", "omit template_key", "same request_key", "compose_steps",
+      "set_trigger", "get_funnel_definition", "run_funnel_binding_test", "running host", "studio_url"])
+      expect(text).toContain(step);
+  });
+
+  it("keeps page and SDK rendering separate from native steps", () => {
+    const custom = saasFunnelsPlaybooks.find((item) => item.name === "build_custom_designed_funnel")!;
+    expect(custom.arguments).toContainEqual(expect.objectContaining({ name: "renderer", required: false }));
+    expect(custom.render({ renderer: "page" })).toContain("hosted page design");
+    expect(custom.render({ renderer: "sdk" })).toContain("list_funnel_templates");
+    for (const renderer of ["sdk", "page"])
+      expect(custom.render({ renderer })).not.toContain("set_drawn_by_app");
+  });
+
   it("has a custom-designed Funnel playbook with the real hook names", () => {
     const playbook = saasFunnelsPlaybooks.find((candidate) => candidate.name === "build_custom_designed_funnel")!;
     const text = playbook.render({});
     expect(playbook.title).toBe("Build a custom-designed Funnel");
-    for (const part of ["set_drawn_by_app", "@saasfunnels/funnels-react", "useFunnelResponseStep", "useFunnelActionChoices", "saasfunnels funnels types", "update_brand_kit"])
+    for (const part of ["set_drawn_by_app", "@saasfunnels/funnels-react", "useFunnelResponseStep", "useFunnelActionChoices", "saasfunnels funnels types", "get_brand_kit"])
       expect(text).toContain(part);
   });
 });
