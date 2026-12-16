@@ -156,6 +156,8 @@ For Funnel discovery, hosted MCP offers `list_funnels` and `get_funnel_state`. `
 
 For performance, `get_portfolio_results` and `get_funnel_results` use a 7d, 30d, 90d, or 12m reporting window (30d by default). `get_funnel_results` also accepts an optional `environment` of `production` (Live) or `test`. Leave it out to keep the earlier behavior: no `environment` query parameter is sent and the app returns its default Live Results. When it is set, the CLI passes it to the app and checks the `environment` the app reports. A request for one environment that comes back as the other fails, and a `test` request fails when the app does not confirm Test scope, so unscoped Results are never shown as Test. Portfolio rows are paged at 50 Funnels and cover at most the first 100; check `page.has_more` and `funnels_truncated` before claiming complete coverage. Stage counts and revenue rows retain their distinct attribution, value basis, and currency. `list_opportunities` and `list_leads` return at most 50 records per page with `page.total_count` and `page.has_more`; `get_opportunity` and `get_lead` return one bounded record. Opportunity reads omit private evidence and money; Lead reads omit personal identity and raw responses. These six reads require hosted OAuth, an accessible selected workspace, and the app's `funnels.view` role check.
 
+To rehearse an improvement, use the hosted `improve_funnel` prompt with the existing `funnel_id` and `environment: "test"`. It asks the agent to identify a possible issue, wait for permission to edit, then check the saved draft and leave publication to you. Test counts help check the flow. They cannot establish conversion lift.
+
 ## Development
 
 ```bash
