@@ -460,6 +460,68 @@ describe("SaaSFunnels MCP server", () => {
     ]);
   });
 
+  it("scopes Funnel Results to Live or Test and fails closed on unconfirmed Test (LEA-2793)", async () => {
+    const funnelId = "22222222-2222-4222-8222-222222222222";
+    const base = `https://app.saasfunnels.test/api/developer-tools/funnels/${funnelId}/results`;
+    const hostedTool = hostedSaaSFunnelsMcpToolDefinitions().find((tool) => tool.name === "get_funnel_results")!;
+    expect((hostedTool.inputSchema.properties as any).environment).toEqual({ enum: ["production", "test"], type: "string" });
+    expect(hostedTool.inputSchema.required).toEqual(["funnel_id"]);
+
+    const run = async (args: Record<string, unknown>, body: unknown) => {
+      const urls: string[] = [];
+      const fetchImpl = vi.fn(async (url: RequestInfo | URL) => {
+        urls.push(String(url));
+        return response(body);
+      }) as unknown as typeof fetch;
+      const result = await callSaaSFunnelsMcpTool("get_funnel_results", { funnel_id: funnelId, ...args }, {
+        apiBaseUrlOverride: "https://app.saasfunnels.test",
+        authorizationHeader: "Bearer hosted-oauth",
+        fetch: fetchImpl,
+        hostedMode: true,
+      });
+      return { result: result as any, urls };
+    };
+
+    // Omitted: no query param, so existing clients and older apps are unchanged.
+    const omitted = await run({}, { ok: true, data: { data_status: "live" } });
+    expect(omitted.urls).toEqual([`${base}?window=30d`]);
+    expect(omitted.result.isError).not.toBe(true);
+
+    // Explicit environments pass through and succeed when the app confirms them.
+    const live = await run({ environment: "production", window: "7d" }, { ok: true, environment: "production", data: {} });
+    expect(live.urls).toEqual([`${base}?window=7d&environment=production`]);
+    expect(live.result.isError).not.toBe(true);
+    expect(live.result.structuredContent).toMatchObject({ environment: "production", ok: true });
+    const testScope = await run({ environment: "test" }, { ok: true, environment: "test", data: {} });
+    expect(testScope.urls).toEqual([`${base}?window=30d&environment=test`]);
+    expect(testScope.result.isError).not.toBe(true);
+    expect(testScope.result.structuredContent).toMatchObject({ environment: "test", ok: true });
+
+    // Test fails closed when the app omits or contradicts the scope.
+    for (const body of [
+      { ok: true, data: { data_status: "live" } },
+      { ok: true, environment: "production", data: { data_status: "live" } },
+      { ok: true, environment: "test", data: { data_status: "live", environment: "production" } },
+      { ok: true, environment: null, data: { data_status: "live" } },
+    ]) {
+      const refused = await run({ environment: "test" }, body);
+      expect(refused.result.isError).toBe(true);
+      expect(refused.result.structuredContent).toMatchObject({ ok: false, requested_environment: "test" });
+      expect(JSON.stringify(refused.result)).not.toContain("data_status");
+    }
+
+    // Live never accepts Test data; an older app that omits the field still reads as Live.
+    const implicit = await run({}, { ok: true, data: { environment: "test" } });
+    expect(implicit.result.isError).toBe(true);
+    const nested = await run({ environment: "test" }, { ok: true, data: { environment: "test" } });
+    expect(nested.result.isError).not.toBe(true);
+    const crossed = await run({ environment: "production" }, { ok: true, environment: "test", data: {} });
+    expect(crossed.result.isError).toBe(true);
+    expect(crossed.result.structuredContent).toMatchObject({ ok: false, requested_environment: "production", reported_environment: "test" });
+    const legacy = await run({ environment: "production" }, { ok: true, data: {} });
+    expect(legacy.result.isError).not.toBe(true);
+  });
+
   it("rejects invalid read filters and local access without fetching", async () => {
     const fetchImpl = vi.fn(async () => response({ ok: true })) as unknown as typeof fetch;
     const hosted = { authorizationHeader: "Bearer hosted-oauth", fetch: fetchImpl, hostedMode: true };
@@ -469,6 +531,10 @@ describe("SaaSFunnels MCP server", () => {
       ["get_portfolio_results", { objective: "other" }],
       ["get_portfolio_results", { attribution_role: "primary" }],
       ["get_funnel_results", { funnel_id: "other" }],
+      ["get_funnel_results", { funnel_id: "22222222-2222-4222-8222-222222222222", environment: "live" }],
+      ["get_funnel_results", { funnel_id: "22222222-2222-4222-8222-222222222222", environment: "Test" }],
+      ["get_funnel_results", { funnel_id: "22222222-2222-4222-8222-222222222222", environment: "" }],
+      ["get_funnel_results", { funnel_id: "22222222-2222-4222-8222-222222222222", environment: true }],
       ["list_opportunities", { limit: 51 }],
       ["list_opportunities", { state: "unknown" }],
       ["list_leads", { offset: -1 }],
