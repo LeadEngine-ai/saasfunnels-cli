@@ -255,6 +255,7 @@ function stringArg(args: JsonObject, name: string) {
 
 const uuidPattern = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
 const resultsWindows = ["7d", "30d", "90d", "12m"] as const;
+const resultsEnvironments = ["production", "test"] as const;
 const attributionRoles = ["direct", "influenced", "observed"] as const;
 const opportunityStates = ["detected", "open", "eligible", "queued", "presented", "engaged", "action_pending", "converted", "dismissed", "suppressed", "expired", "failed"] as const;
 const leadStates = ["new", "working", "qualified", "converted", "disqualified", "withdrawn", "deleted"] as const;
@@ -294,6 +295,43 @@ function resultsWindowArg(args: JsonObject) {
     throw new McpProtocolError(-32602, "window must be 7d, 30d, 90d, or 12m.");
   }
   return value;
+}
+
+function resultsEnvironmentArg(args: JsonObject) {
+  const value = args.environment;
+  if (value === undefined) return undefined;
+  if (typeof value !== "string" || !resultsEnvironments.includes(value as typeof resultsEnvironments[number])) {
+    throw new McpProtocolError(-32602, "environment must be production (Live) or test.");
+  }
+  return value as typeof resultsEnvironments[number];
+}
+
+// An older app ignores the environment query param and reports Live Results.
+// Explicit Test must never be answered with unscoped or Live data, and no
+// explicit request may be answered with the other environment's data.
+function assertResultsEnvironment(
+  body: JsonObject,
+  requested: typeof resultsEnvironments[number] = "production",
+) {
+  const data = body.data && typeof body.data === "object" && !Array.isArray(body.data)
+    ? (body.data as JsonObject)
+    : undefined;
+  const reported = [body.environment, data?.environment].filter((value) => value !== undefined);
+  const wrong = reported.find((value) => value !== requested);
+  if (wrong !== undefined || (requested === "test" && reported.length === 0)) {
+    const scope = wrong === "production" || wrong === "test" ? wrong : null;
+    const error = wrong === undefined
+      ? "The app did not confirm Test Results scope; refusing to report unscoped Results as Test."
+      : `The app returned an unexpected Results environment for a ${requested} request.`;
+    throw new McpToolExecutionError(error, {
+      error,
+      ok: false,
+      requested_environment: requested,
+      reported_environment: scope,
+      schema_version: DEVELOPER_TOOLS_CONTRACT_SCHEMA_VERSION,
+    });
+  }
+  return body;
 }
 
 function sourceArg(args: JsonObject): DeveloperToolEventSource {
@@ -1233,10 +1271,14 @@ export function saasFunnelsMcpToolDefinitions({
     tools.push({
       annotations: readAnnotations,
       description:
-        "Read one Funnel's Results for a reporting window: each step's reach, completion and drop_off in step order, Offer and action take-up, answer counts, stage counts, acquisition, maturity, warnings and revenue rows. All aggregate; bounded arrays carry truncation flags. Use it to find where a Funnel loses people.",
+        "Read one Funnel's Results for a reporting window: each step's reach, completion and drop_off in step order, Offer and action take-up, answer counts, stage counts, acquisition, maturity, warnings and revenue rows. All aggregate; bounded arrays carry truncation flags. Use it to find where a Funnel loses people. Optional environment selects Live (production) or Test Results; omit it for the app's default Live Results. The response reports environment; a Test request fails if the app does not confirm Test scope.",
       inputSchema: {
         additionalProperties: false,
-        properties: { funnel_id: uuidSchema, window: windowSchema },
+        properties: {
+          environment: { enum: resultsEnvironments, type: "string" },
+          funnel_id: uuidSchema,
+          window: windowSchema,
+        },
         required: ["funnel_id"],
         type: "object",
       },
@@ -2856,11 +2898,16 @@ export async function callSaaSFunnelsMcpTool(
     if (name === "get_funnel_results") {
       const funnelId = uuidArg(args, "funnel_id", true);
       const query = new URLSearchParams({ window: resultsWindowArg(args) });
+      const environment = resultsEnvironmentArg(args);
+      if (environment) query.set("environment", environment);
       return result(
-        await developerGet(
-          `/api/developer-tools/funnels/${encodeURIComponent(funnelId)}/results?${query}`,
-          args,
-          options,
+        assertResultsEnvironment(
+          await developerGet(
+            `/api/developer-tools/funnels/${encodeURIComponent(funnelId)}/results?${query}`,
+            args,
+            options,
+          ),
+          environment,
         ),
       );
     }

@@ -150,8 +150,17 @@ describe("Funnel playbooks name only hosted tools (LEA-2322)", () => {
       "setup_url", "waiting_for", "allowed_sites", "app_users", "sign_in_route", "confirm_events", "link_customers",
       "customers_url", "read_plans",
       /* LEA-2424: the setup code from the merchant's prompt. */
-      "setup_code",
+      "setup_code", "plan_key", "opportunity_key",
     ]);
+    // Growth evidence is owned and registered by the authenticated app.
+    // These four tools are not exposed by the CLI's local stdio registry.
+    const appGrowthTools = [
+      "get_growth_plan", "get_business_brief", "prepare_growth_experiment", "review_growth_results",
+    ];
+    for (const name of appGrowthTools) {
+      expect(named.has(name)).toBe(true);
+      hosted.add(name);
+    }
     const unknown = [...named].filter((word) => !hosted.has(word) && !notTools.has(word));
     expect(unknown).toEqual([]);
     for (const tool of ["compose_offer", "set_up_payment", "update_brand_kit", "propose_brand_kit", "run_funnel_test",

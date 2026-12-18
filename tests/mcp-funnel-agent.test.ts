@@ -107,6 +107,68 @@ describe("Funnel agent tools (LEA-2258, LEA-2259)", () => {
 });
 
 describe("Funnel playbooks and setup tools (LEA-2260, LEA-2263)", () => {
+  it("keeps a Test improvement on the existing draft without falling back to Live", async () => {
+    const { getSaaSFunnelsMcpPrompt } = await import("../src/mcp.js");
+    const prompt = (environment?: string) => getSaaSFunnelsMcpPrompt(
+      "improve_funnel", { funnel_id: funnelId, environment },
+    ).messages[0]!.content.text;
+    expect(prompt()).toEqual(prompt("production"));
+    expect(prompt()).toContain("set_experiment");
+    const rehearsal = prompt("test");
+    expect(rehearsal).toContain('environment: "test"');
+    expect(rehearsal).toContain("expected_draft_revision");
+    expect(rehearsal).toContain("Reread get_funnel_definition");
+    expect(rehearsal).not.toContain("set_experiment");
+    expect(prompt("Test")).toMatch(/^Stop/);
+  });
+
+  it("carries a Test observation through a revision-checked draft edit and readback", async () => {
+    const workspace_id = "11111111-1111-4111-8111-111111111111";
+    const base = `/api/developer-tools/funnels/${funnelId}`;
+    let revision = 3;
+    let text = "How are we doing?";
+    const calls: string[] = [];
+    const transport = vi.fn(async (url: string | URL, init?: RequestInit) => {
+      const { pathname, searchParams } = new URL(url);
+      expect(searchParams.get("workspace_id")).toBe(workspace_id);
+      calls.push(`${init?.method ?? "GET"} ${pathname}`);
+      const respond = (data: object) => Response.json({ ok: true, data: { workspace_id, ...data } });
+      if (pathname === base + "/results") {
+        expect(searchParams.get("environment")).toBe("test");
+        return respond({ environment: "test", steps: [{ step_key: "score", reached: 10, completed: 2 }] });
+      }
+      expect(pathname).toBe(base + "/definition");
+      if (init?.method === "POST") {
+        const body = JSON.parse(String(init.body));
+        expect(body.expected_draft_revision).toBe(revision);
+        expect(body.patch).toEqual([{ op: "replace", path: "/steps/0/content/0/text", value: "Choose a rating to continue." }]);
+        text = body.patch[0].value;
+        revision++;
+      }
+      return respond({ draft_revision: revision, definition: { steps: [{ key: "score", content: [{ text }] }] } });
+    });
+    const call = async (name: string, args: Record<string, unknown> = {}) => {
+      const result = await callSaaSFunnelsMcpTool(name, { workspace_id, funnel_id: funnelId, ...args }, {
+        hostedMode: true, allowFunnelWrites: true, authorizationHeader: "Bearer mock",
+        apiBaseUrlOverride: "https://app.saasfunnels.test", fetch: transport as unknown as typeof fetch,
+      });
+      expect(result.isError).not.toBe(true);
+      return result.structuredContent;
+    };
+    const observation = await call("get_funnel_results", { environment: "test", window: "7d" });
+    expect(observation).toMatchObject({ data: { environment: "test", steps: [{ step_key: "score", completed: 2 }] } });
+    const before = await call("get_funnel_definition");
+    expect(before).toMatchObject({ data: { draft_revision: 3, definition: { steps: [{ key: "score" }] } } });
+    await call("update_funnel_draft", {
+      expected_draft_revision: 3,
+      patch: [{ op: "replace", path: "/steps/0/content/0/text", value: "Choose a rating to continue." }],
+    });
+    expect(await call("get_funnel_definition")).toMatchObject({
+      data: { draft_revision: 4, definition: { steps: [{ key: "score", content: [{ text: "Choose a rating to continue." }] }] } },
+    });
+    expect(calls).toEqual([`GET ${base}/results`, `GET ${base}/definition`, `POST ${base}/definition`, `GET ${base}/definition`]);
+  });
+
   it("lists and renders the playbooks as MCP prompts", async () => {
     const { handleSaaSFunnelsMcpMessage } = await import("../src/mcp.js");
     const list = await handleSaaSFunnelsMcpMessage({ id: 1, jsonrpc: "2.0", method: "prompts/list" });
