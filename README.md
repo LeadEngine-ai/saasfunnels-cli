@@ -56,6 +56,8 @@ This writes the Funnel playbooks for your agent and connects it to the hosted Sa
 
 Running it again is safe. Add `--no-mcp` to write only the playbooks. The playbooks are also MCP prompts: `set_up`, which sets up SaaSFunnels in each of your repos part by part with one yes from you for every change to Stripe, GitHub or your sites, `launch_funnel`, `add_cancellation_flow`, `recover_failed_payments`, `edit_funnel`, `improve_funnel`, `build_custom_designed_funnel`, and `sync_catalog`, which makes the Catalog match your pricing code and Stripe, drafts every fix for you to publish, and turns on automatic catalog sync.
 
+When a requested starter is unavailable, the `launch_funnel` playbook asks your agent to explain the limitation and get your approval before switching to another starter, a blank draft, or your own app components. Share an existing Studio link to keep editing that Funnel.
+
 `saasfunnels mcp serve` runs a local, read-only MCP server with a Developer tools key. Agents build and edit Funnels on the hosted server.
 
 ### Funnels your app draws

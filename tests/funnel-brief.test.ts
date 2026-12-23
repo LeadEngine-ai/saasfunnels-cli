@@ -33,6 +33,9 @@ describe("editable Funnel handoff", () => {
       expect(contents).toContain("never creates a draft or starts a trial");
       expect(contents).toContain("Stop on mismatch or uncertainty");
       expect(contents).toContain("preserve human edits");
+      expect(contents).toContain("wait for explicit approval before substituting");
+      expect(contents).toContain("Never clone a disabled starter");
+      expect(contents).toContain("Never substitute a different purchase");
     }
   });
 });
