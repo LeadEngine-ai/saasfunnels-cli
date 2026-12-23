@@ -60,7 +60,7 @@ import {
   defaultAgentCommandRunner,
   type AgentCommandRunner,
 } from "./agent-mcp.js";
-import { funnelTypesSource } from "./funnel-types.js";
+import { checkFunnelBinding, funnelTypesSource } from "./funnel-types.js";
 import { setUpCiCatalogSync } from "./ci-catalog-sync.js";
 
 type CliEnv = Record<string, string | undefined>;
@@ -240,7 +240,7 @@ Usage:
   ${SAASFUNNELS_CLI_NAME} doctor [--events] [--mappings] [--destinations] [--signals] [--json]
   ${SAASFUNNELS_CLI_NAME} readiness [--json]
   ${SAASFUNNELS_CLI_NAME} verify [--event <file>] [--catalog <file>] [--live] [--json]
-  ${SAASFUNNELS_CLI_NAME} funnels types <funnel_id> [--out <path>]
+  ${SAASFUNNELS_CLI_NAME} funnels types <funnel_id> [--out <path> | --check <installed-types-path> [--json]]
   ${SAASFUNNELS_CLI_NAME} mcp serve [--enable-send-test-event]
 
 Environment:
@@ -998,12 +998,22 @@ async function commandFunnels(
   options: SaaSFunnelsCliOptions,
 ) {
   const [subcommand, funnelId] = args;
-  if (subcommand !== "types" || !funnelId)
-    return result(1, "", `Usage: ${SAASFUNNELS_CLI_NAME} funnels types <funnel_id> [--out <path>]\n`);
+  const check = flagString(flags, "check");
+  if (subcommand !== "types" || !funnelId || ("check" in flags && (!check || "out" in flags)))
+    return result(1, "", `Usage: ${SAASFUNNELS_CLI_NAME} funnels types <funnel_id> [--out <path> | --check <installed-types-path> [--json]]\n`);
   if (!/^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(funnelId))
     return result(1, "", "That isn't a Funnel ID. Copy it from the Funnel's Studio link.\n");
   const body = await developerGet(`/api/developer-tools/funnels/${funnelId}/definition`, flags, options);
   const payload = (body.data && typeof body.data === "object" ? body.data : body) as Record<string, unknown>;
+  if (check) {
+    const saved = await filesystem(options).readFile(resolve(cwd(options), check), "utf8").catch(() => "");
+    const report = checkFunnelBinding(payload.definition, funnelId, saved);
+    const code = report.status === "unchanged" ? 0 : report.status === "changed" ? 1 : 2;
+    if (jsonMode(flags)) return jsonResult(code, report);
+    const lines = report.changes.map(({ binding, patch, expected }) =>
+      `${patch} ${binding}${expected ? " (" + expected + ")" : ""}`);
+    return result(code, [report.message, ...lines, ""].join("\n"));
+  }
   const source = funnelTypesSource(payload.definition, funnelId);
   const out = flagString(flags, "out");
   if (!out) return result(0, source);

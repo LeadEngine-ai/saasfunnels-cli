@@ -140,6 +140,7 @@ describe("Funnel playbooks name only hosted tools (LEA-2322)", () => {
     /* Words with underscores that aren't tool names: fields, commands, values. */
     const notTools = new Set([
       "expected_draft_revision", "agent_name", "approve_url", "custom_html", "draft_revision", "expected_revision", "corner_style",
+      "feature_trial", "quantity_change", "add_on", "action_mode", "fixed_price",
       "how_often", "needs_feature_with_limit", "not_applied", "plan_map", "ready_to_publish", "request_key",
       "compose_steps", "set_trigger", "set_v2_semantics", "set_custom_css", "set_drawn_by_app", "studio_url", "template_key", "feature_key", "variant_key",
       "viewed_no_action", "workspace_id", "funnel_id", "cancellation_save", "failed_payment_recovery",
@@ -197,7 +198,7 @@ describe("Funnel playbooks name only hosted tools (LEA-2322)", () => {
     const playbook = saasFunnelsPlaybooks.find((candidate) => candidate.name === "build_custom_designed_funnel")!;
     const text = playbook.render({});
     expect(playbook.title).toBe("Build a custom-designed Funnel");
-    for (const part of ["set_drawn_by_app", "@saasfunnels/funnels-react", "useFunnelResponseStep", "useFunnelActionChoices", "saasfunnels funnels types", "get_brand_kit"])
+    for (const part of ["set_drawn_by_app", "@saasfunnels/funnels-react", "useFunnelResponseStep", "useFunnelActionChoices", "saasfunnels funnels types", "--check <shipped-types-path> --json", "get_brand_kit"])
       expect(text).toContain(part);
   });
 });

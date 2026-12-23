@@ -484,6 +484,30 @@ describe("Studio continuity across agent sessions", () => {
     expect(native).not.toContain("create_funnel_draft");
   });
 
+  it.each([
+    ["usage_limit_expansion", "Show a meter and let owners buy a one-time top-up"],
+    ["referral_capture", "Ask for an introduction after a second shared report"],
+  ])("offers a choice before replacing an unavailable %s starter", async (template, goal) => {
+    const text = await render({ template, goal });
+    expect(text).toContain(goal);
+    expect(text).toContain(JSON.stringify(template));
+    expect(text).not.toContain("Stop if unavailable.");
+    const choice = text.indexOf("wait for explicit approval");
+    expect(text).toContain("list_funnel_templates");
+    expect(choice).toBeGreaterThan(text.indexOf("list_funnel_templates"));
+    expect(choice).toBeLessThan(text.indexOf("create_funnel_draft"));
+    for (const step of ["available is true", "Respect a refusal", "omit template_key",
+      "build_custom_designed_funnel with renderer app", "needs_feature_with_limit", "get_offer_catalog",
+      "Offer in Studio on the same draft", "Never substitute a different purchase", "same request_key"])
+      expect(text).toContain(step);
+  });
+
+  it("prioritizes a supplied draft over the named starter even for native work", async () => {
+    const text = await render({ template: "seat_expansion", goal: "Use our own team picker", studio_url: link });
+    expect(text).toContain("Reopen only Funnel " + funnelId);
+    expect(text).not.toMatch(/seat_expansion|create_funnel_draft|list_funnel_templates/);
+  });
+
   it("separates an explicit hosted offer from a new embedded draft", async () => {
     const hosted = await render({ template: "self_liquidating" });
     expect(hosted).toContain("fulfillment");

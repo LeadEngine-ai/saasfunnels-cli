@@ -3,6 +3,8 @@
    types name each step, its answers and its buttons, so the app's own
    components can't drift from what the Funnel sends. */
 
+import { z } from "zod";
+
 type JsonObject = Record<string, unknown>;
 
 const isObject = (value: unknown): value is JsonObject =>
@@ -42,12 +44,112 @@ function answerType(field: JsonObject) {
   }
 }
 
+// Only the structural facts the host binds to. Exclude draft text, targeting,
+// billing terms and route destinations, which remain with SaaSFunnels.
+const marker = "// saasfunnels-binding-v1 ";
+const key = z.string().regex(/^[a-z][a-z0-9_.-]{0,79}$/);
+const row = z.object({
+  kind: z.enum(["placement", "component", "field", "action"]),
+  path: z.array(key).max(4),
+  value: z.array(z.unknown()).min(1),
+});
+type Row = z.infer<typeof row>;
+
+function bindingRows(definition: JsonObject): Row[] | undefined {
+  if (definition.drawnByApp !== true || !isObject(definition.trigger) ||
+      !Array.isArray(definition.steps) || !definition.steps.length) return;
+  const rows: Row[] = [];
+  function add(kind: Row["kind"], path: unknown[], ...details: unknown[]) {
+    rows.push({ kind, path: path.map((part) => key.parse(part)), value: details });
+  }
+
+  try {
+    add("placement", [], key.parse(definition.trigger.placementKey));
+    for (const step of definition.steps) {
+      if (!isObject(step) || !Array.isArray(step.content) || !Array.isArray(step.navigation)) return;
+      add("component", [step.key], "step");
+      for (const block of step.content) {
+        if (!isObject(block)) return;
+        const path = [step.key, block.key];
+        add("component", path, key.parse(block.kind));
+        if (isObject(block.actionRef)) add("action", path, key.parse(block.actionRef.bindingKey));
+        if (block.kind === "checklist" && Array.isArray(block.items)) {
+          for (const item of block.items) {
+            if (!isObject(item)) return;
+            if (isObject(item.action) && item.action.kind === "host")
+              add("action", [...path, item.key, "host"], key.parse(item.action.actionKey));
+            if (isObject(item.completion) && item.completion.kind === "host_callback")
+              add("action", [...path, item.key, "callback"], key.parse(item.completion.callbackKey));
+          }
+        }
+        if (block.kind !== "capture") continue;
+        if (!Array.isArray(block.fields)) return;
+        for (const field of block.fields) {
+          if (!isObject(field) || typeof field.required !== "boolean") return;
+          add("field", [...path, field.key], key.parse(field.kind), field.required === true,
+            answerType(field), field.min, field.max, field.minLength, field.maxLength,
+            field.minSelections, field.maxSelections, field.catalogBindingKeys,
+            field.permissionKey, field.legalVersion, field.visibleWhen);
+        }
+      }
+      for (const button of step.navigation) {
+        if (!isObject(button) || !isObject(button.destination)) return;
+        const destination = button.destination;
+        add("action", [step.key, button.key], key.parse(destination.kind),
+          destination.kind === "action" ? key.parse(isObject(destination.actionRef) && destination.actionRef.bindingKey) : null);
+      }
+    }
+    return rows;
+  } catch {
+    // A partial draft can still supply TypeScript types, never a baseline.
+    return;
+  }
+}
+
+export function checkFunnelBinding(definition: unknown, funnelId: string, source: string) {
+  const current = isObject(definition) && bindingRows(definition);
+  const unknown = {
+    status: "unknown",
+    message: "Check the app-drawn draft and the types saved with this app release. Verify the binding in Test before replacing the file.",
+    changes: [],
+  };
+  const line = source.split(/\r?\n/, 2)[1];
+  if (!current || !line?.startsWith(marker)) return unknown;
+  let saved: Row[];
+  try {
+    const snapshot = JSON.parse(line.slice(marker.length));
+    if (snapshot?.funnelId !== funnelId.toLowerCase()) return unknown;
+    saved = z.array(row).parse(snapshot.rows);
+  } catch {
+    return unknown;
+  }
+  const index = (rows: Row[]) => new Map(rows.map((item) => [[item.kind, ...item.path].join("/"), item]));
+  const before = index(saved);
+  const after = index(current);
+  if (!before.has("placement") || !saved.some((item) => item.kind === "component") ||
+      before.size !== saved.length || after.size !== current.length) return unknown;
+  const changes: { binding: string; patch: string; expected?: unknown }[] = [];
+  for (const [name, item] of after) {
+    if (JSON.stringify(before.get(name)?.value) === JSON.stringify(item.value)) continue;
+    const expected = item.kind === "action" ? item.value[1] ?? item.value[0] : item.value[0];
+    changes.push({ binding: name, patch: before.has(name) ? "update" : "add", expected });
+  }
+  for (const name of before.keys()) {
+    if (!after.has(name)) changes.push({ binding: name, patch: "review removal" });
+  }
+  return changes.length
+    ? { status: "changed", message: "Review these bindings in the app and test the affected paths before replacing the file.", changes }
+    : { status: "unchanged", message: "The saved bindings match. Confirm the running app in Test.", changes };
+}
+
 export function funnelTypesSource(definition: unknown, funnelId: string) {
   if (!isObject(definition) || !Array.isArray(definition.steps))
     throw new Error("That Funnel has no steps to describe.");
   const steps = definition.steps.filter(isObject).filter((step) => typeof step.key === "string");
+  const rows = bindingRows(definition);
   const lines = [
     `// Generated by saasfunnels funnels types ${funnelId}. Don't edit; run it again after the Funnel changes.`,
+    ...(rows ? [marker + JSON.stringify({ funnelId: funnelId.toLowerCase(), rows })] : []),
     "",
     `export type FunnelStepKey = ${union(steps.map((step) => String(step.key)))};`,
     "",
