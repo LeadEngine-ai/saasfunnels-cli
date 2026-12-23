@@ -58,6 +58,8 @@ Running it again is safe. Add `--no-mcp` to write only the playbooks. The playbo
 
 When a requested starter is unavailable, the `launch_funnel` playbook asks your agent to explain the limitation and get your approval before switching to another starter, a blank draft, or your own app components. Share an existing Studio link to keep editing that Funnel.
 
+For Feature trials, seat changes and add-ons, ask the agent to check the existing Offer and its plan mapping. If the terms need new configuration, open the step’s Offer in Studio. The agent can then check the saved terms with `review_offer_terms`.
+
 `saasfunnels mcp serve` runs a local, read-only MCP server with a Developer tools key. Agents build and edit Funnels on the hosted server.
 
 ### Funnels your app draws

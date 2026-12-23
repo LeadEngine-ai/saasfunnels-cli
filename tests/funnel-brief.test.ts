@@ -36,6 +36,9 @@ describe("editable Funnel handoff", () => {
       expect(contents).toContain("wait for explicit approval before substituting");
       expect(contents).toContain("Never clone a disabled starter");
       expect(contents).toContain("Never substitute a different purchase");
+      expect(contents).toContain("Never send feature_trial, quantity_change or add_on as an explicit objective");
+      expect(contents).toContain("Never guess a payment mode or substitute fixed_price");
+      expect(contents).toContain("leave the Offer unchanged");
     }
   });
 });

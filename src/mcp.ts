@@ -18,7 +18,7 @@ import {
   type AgentCapabilityId,
 } from "./capabilities.js";
 import { validateFeatureCatalogManifest } from "./feature-setup.js";
-import { saasFunnelsPlaybooks } from "./funnel-playbooks.js";
+import { offerStrategyGuidance, saasFunnelsPlaybooks } from "./funnel-playbooks.js";
 import {
   SAASFUNNELS_CLI_VERSION,
   SAASFUNNELS_DEFAULT_API_BASE_URL,
@@ -1914,7 +1914,7 @@ export function saasFunnelsMcpToolDefinitions({
           readOnlyHint: false,
         },
         description:
-          "Build an Offer on a step from the connected billing catalog, the way Studio's Offer tab does: one price, a Plan table (price_keys, two or more), or an order bump (order_bump: true on a payment element). Use plan, price and discount keys from get_offer_catalog. plan_target: chosen moves everyone to price_key's plan, next moves each plan to its next one, keep keeps each plan and applies the discount (a cancellation save). For a cancellation save with a different discount per plan, send plan_discounts instead of price_key and discount_key: each plan gets an existing coupon from discounts_by_plan (discount_key) or a new one (new_discount, which the merchant creates in Studio with one click); plans left out don't see the Offer. Needs a workspace owner or admin signed in through OAuth. For a pause instead, send pause_days (up to three of 30, 60 and 90) without price_key; each customer keeps their plan and picks a length, and plan_keys limits the pause to those plans. Each length takes one slot per plan price and an Offer has 20, so limit the plans to offer more lengths. Creates nothing in Stripe and changes no price; check the result with review_offer_terms. To offer one shared discount that doesn't exist yet, put a discountIntent on the Offer with update_funnel_draft (see get_funnel_design_reference topic discount), and the merchant creates it in Studio with one click.",
+          "Build an Offer on a step from the connected billing catalog, the way Studio's Offer tab does: one price, a Plan table (price_keys, two or more), or an order bump (order_bump: true on a payment element). Use plan, price and discount keys from get_offer_catalog. plan_target: chosen moves everyone to price_key's plan, next moves each plan to its next one, keep keeps each plan and applies the discount (a cancellation save). For a cancellation save with a different discount per plan, send plan_discounts instead of price_key and discount_key: each plan gets an existing coupon from discounts_by_plan (discount_key) or a new one (new_discount, which the merchant creates in Studio with one click); plans left out don't see the Offer. Needs a workspace owner or admin signed in through OAuth. For a pause instead, send pause_days (up to three of 30, 60 and 90) without price_key; each customer keeps their plan and picks a length, and plan_keys limits the pause to those plans. Each length takes one slot per plan price and an Offer has 20, so limit the plans to offer more lengths. Creates nothing in Stripe and changes no price; check the result with review_offer_terms. To offer one shared discount that doesn't exist yet, put a discountIntent on the Offer with update_funnel_draft (see get_funnel_design_reference topic discount), and the merchant creates it in Studio with one click. " + offerStrategyGuidance,
         inputSchema: {
           additionalProperties: false,
           properties: {

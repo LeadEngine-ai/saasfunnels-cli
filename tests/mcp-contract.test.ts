@@ -1183,6 +1183,37 @@ describe("SaaSFunnels MCP server", () => {
   });
 });
 
+describe("Offer strategies with no explicit agent objective (LEA-2928)", () => {
+  it("keeps the published tool schema aligned with the supported objectives and explains the Studio handoff", () => {
+    const tool = hostedSaaSFunnelsMcpToolDefinitions().find((item) => item.name === "compose_offer")!;
+    expect(tool.inputSchema.properties).toMatchObject({
+      objective: { enum: ["fixed_price", "annual_conversion", "plan_upgrade", "plan_downgrade", "churn_save"] },
+    });
+    for (const part of ["feature_trial", "quantity_change", "add_on", "get_funnel_definition", "get_offer_catalog",
+      "plan_map", "Omit objective and action_mode", "leave the Offer unchanged", "Offer in Studio", "review_offer_terms"])
+      expect(tool.description).toContain(part);
+  });
+
+  it("leaves the objective and payment mode unset when the existing strategy supplies them", async () => {
+    const bodies: unknown[] = [];
+    const fetchImpl = vi.fn(async (_url: RequestInfo | URL, init?: RequestInit) => {
+      bodies.push(JSON.parse(String(init?.body)));
+      return response({ data: { ok: true }, ok: true });
+    }) as unknown as typeof fetch;
+    const selection = { element_key: "capacity", expected_draft_revision: 4, price_key: "seat_monthly", step_key: "team" };
+    await callSaaSFunnelsMcpTool("compose_offer", {
+      ...selection, funnel_id: "22222222-2222-4222-8222-222222222222",
+    }, {
+      allowFunnelWrites: true,
+      apiBaseUrlOverride: "https://app.saasfunnels.test",
+      authorizationHeader: "Bearer hosted-oauth",
+      fetch: fetchImpl,
+      hostedMode: true,
+    });
+    expect(bodies).toEqual([{ kind: "offer", ...selection }]);
+  });
+});
+
 describe("compose_offer pause (LEA-2389)", () => {
   it("sends pause lengths without a price", async () => {
     const bodies: unknown[] = [];
