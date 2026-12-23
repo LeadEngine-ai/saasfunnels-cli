@@ -1899,6 +1899,11 @@ export function saasFunnelsMcpToolDefinitions({
             expected_draft_revision: { minimum: 0, type: "integer" },
             funnel_id: { type: "string" },
             strategy_key: { description: "One Offer's strategy key; omit to check them all.", type: "string" },
+            upgrade_policy: {
+              description: "Use with strategy_key for an upgrade. Preview the billing timing, then get the owner's confirmation before approving the same choice.",
+              type: "string",
+              enum: ["invoice_prorated_difference", "invoice_yearly_now"],
+            },
           },
           required: ["funnel_id", "expected_draft_revision"],
           type: "object",
@@ -3373,7 +3378,7 @@ export async function callSaaSFunnelsMcpTool(
       const fields =
         name === "set_funnel_targeting"
           ? ["agent_name", "audience", "batch_id", "conditions", "conditions_match", "frequency", "opens_when", "pages", "priority", "schedule", "skip_if_already_converted"]
-          : ["approve", "strategy_key"];
+          : ["approve", "strategy_key", "upgrade_policy"];
       const body: JsonObject = { expected_draft_revision: revision as number };
       for (const field of fields) if (field in args && args[field] !== undefined) body[field] = args[field];
       return result(
