@@ -1269,3 +1269,25 @@ describe("compose_offer pause (LEA-2389)", () => {
     expect(bodies[1]).toEqual({ element_key: "save_offer", expected_draft_revision: 4, kind: "offer", plan_discounts, step_key: "save" });
   });
 });
+
+describe("review_offer_terms billing timing", () => {
+  it.each(["invoice_prorated_difference", "invoice_yearly_now"])("passes %s without inferring approval", async (upgrade_policy) => {
+    const tool = hostedSaaSFunnelsMcpToolDefinitions().find((item) => item.name === "review_offer_terms")!;
+    expect(tool.inputSchema).toMatchObject({ properties: { upgrade_policy: { enum: expect.arrayContaining([upgrade_policy]) } } });
+    const bodies: unknown[] = [];
+    const selection = { expected_draft_revision: 4, strategy_key: "upgrade", upgrade_policy };
+    await callSaaSFunnelsMcpTool("review_offer_terms", {
+      ...selection, funnel_id: "22222222-2222-4222-8222-222222222222",
+    }, {
+      allowFunnelWrites: true,
+      apiBaseUrlOverride: "https://app.saasfunnels.test",
+      authorizationHeader: "Bearer hosted-oauth",
+      fetch: async (_url, init) => {
+        bodies.push(JSON.parse(String(init?.body)));
+        return response({ data: { ok: true }, ok: true });
+      },
+      hostedMode: true,
+    });
+    expect(bodies).toEqual([selection]);
+  });
+});
