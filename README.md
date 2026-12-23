@@ -68,6 +68,14 @@ For Feature trials, seat changes and add-ons, ask the agent to check the existin
 saasfunnels funnels types <funnel_id> --out src/funnel-types.ts   # typed steps, answers and buttons
 ```
 
+Save the generated file with the app release you tested. Before regenerating it, compare that file with the current draft.
+
+```bash
+saasfunnels funnels types <funnel_id> --check src/funnel-types.ts --json
+```
+
+This reads the draft and never uploads or overwrites the file. Exit 0 means the recorded bindings match. Copy and targeting can change without changing these bindings. Exit 1 lists the placement, components, fields or actions to review. Exit 2 means the check lacks evidence, including older files without a binding snapshot. Use the app version you shipped to establish a baseline. Generating both files from the new draft cannot establish support. Always confirm the running app in Test.
+
 ### Plans and pricing
 
 ```bash

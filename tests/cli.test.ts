@@ -74,6 +74,59 @@ describe("SaaSFunnels CLI", () => {
     expect((await runSaaSFunnelsCli(["funnels", "types", "nope"], { cwd })).exitCode).toBe(1);
   });
 
+  it("checks the deployed app binding without writing or sending it (LEA-2927)", async () => {
+    const cwd = await temporaryWorkspace();
+    const id = "22222222-2222-4222-8222-222222222222";
+    const args = ["funnels", "types", id];
+    const path = "app.ts";
+    const definition = {
+      drawnByApp: true,
+      trigger: { placementKey: "home", conditions: ["free"] },
+      steps: [{
+        key: "survey",
+        title: "Feedback",
+        content: [
+          { kind: "text", key: "intro", text: "Hello" },
+          { kind: "capture", key: "answers", fields: [{ kind: "long_text", key: "note", required: true }] },
+        ],
+        navigation: [{ key: "send", destination: { kind: "action", actionRef: { bindingKey: "save" } } }],
+      }],
+    };
+    const fetch = vi.fn(async (_url: unknown, _init?: RequestInit) => Response.json({ data: { definition } }));
+    const options = { cwd, env: { SAASFUNNELS_API_KEY: "fixture" }, fetch };
+    const check = () => runSaaSFunnelsCli([...args, "--check", path, "--json"], options);
+    expect((await check()).exitCode).toBe(2);
+    expect((await runSaaSFunnelsCli([...args, "--out", path], options)).exitCode).toBe(0);
+    const initial = await readFile(join(cwd, path), "utf8");
+    definition.trigger.conditions = ["trial"];
+    const step = definition.steps[0];
+    step.title = "Your opinion";
+    step.content[0].text = "Welcome";
+    expect((await check()).exitCode).toBe(0);
+    definition.trigger.placementKey = "settings";
+    step.content[0].kind = "image";
+    step.content[1].fields!.push({ kind: "integer", key: "count", required: true });
+    step.navigation[0].destination.actionRef.bindingKey = "upgrade";
+    const changed = await check();
+    expect(changed.exitCode).toBe(1);
+    expect(JSON.parse(changed.stdout).changes).toEqual([
+      { binding: "placement", patch: "update", expected: "settings" },
+      { binding: "component/survey/intro", patch: "update", expected: "image" },
+      { binding: "field/survey/answers/count", patch: "add", expected: "integer" },
+      { binding: "action/survey/send", patch: "update", expected: "upgrade" },
+    ]);
+    expect((await runSaaSFunnelsCli([...args, "--check", path, "--out", path], options)).exitCode).toBe(1);
+    expect(await readFile(join(cwd, path), "utf8")).toBe(initial);
+    for (const source of ["export type FunnelStepKey = 'survey';", initial.replaceAll(id, "other"), "// header\n// saasfunnels-binding-v1 {"]) {
+      await writeFile(join(cwd, path), source);
+      expect((await check()).exitCode).toBe(2);
+    }
+    for (const [, init] of fetch.mock.calls) {
+      expect(init?.method).toBe("GET");
+      expect(init?.body).toBeUndefined();
+    }
+  });
+
   it.each([true, false])("reuses scoped workspace evidence without sending another catalog (current=%s)", async (currentRevision) => {
     const cwd = await temporaryWorkspace();
     const fetcher = vi.fn(async () => Response.json({ reused: true, currentRevision }));

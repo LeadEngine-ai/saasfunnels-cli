@@ -198,7 +198,7 @@ describe("Funnel playbooks name only hosted tools (LEA-2322)", () => {
     const playbook = saasFunnelsPlaybooks.find((candidate) => candidate.name === "build_custom_designed_funnel")!;
     const text = playbook.render({});
     expect(playbook.title).toBe("Build a custom-designed Funnel");
-    for (const part of ["set_drawn_by_app", "@saasfunnels/funnels-react", "useFunnelResponseStep", "useFunnelActionChoices", "saasfunnels funnels types", "get_brand_kit"])
+    for (const part of ["set_drawn_by_app", "@saasfunnels/funnels-react", "useFunnelResponseStep", "useFunnelActionChoices", "saasfunnels funnels types", "--check <shipped-types-path> --json", "get_brand_kit"])
       expect(text).toContain(part);
   });
 });
