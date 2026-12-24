@@ -37,6 +37,11 @@ export type SequenceReport = {
 type Json = Record<string, unknown>;
 const object = (value: unknown): Json => (value && typeof value === "object" && !Array.isArray(value) ? (value as Json) : {});
 const text = (value: unknown) => (typeof value === "string" && value.trim() ? value.trim() : null);
+/** The marks that make an event Test in the app's lib/growth/live-events.ts. */
+function isTest(properties: Json) {
+  const mark = (key: string) => String(properties[key] ?? "").trim().toLowerCase();
+  return mark("environment") === "test" || mark("livemode") === "false" || ["is_test", "test_mode"].some((key) => ["1", "true", "yes"].includes(mark(key)));
+}
 const steps = new Set(["attempted", "blocked", "failed", "completed"]);
 const countKeys = ["ambiguous", "blocked", "completed", "failed", "recovered", "total", "unresolved"] as const;
 
@@ -131,16 +136,27 @@ export function checkEventSequence(input: unknown): SequenceReport {
       release: text(properties.funnel_version_id),
       retryOf: text(properties.retry_of),
       step,
+      test: isTest(properties),
     };
   });
 
   const usable = rows.filter((row) => row.step && row.attemptId && row.duplicateOf === null && !Number.isNaN(row.occurred));
+  /* A Test attempt and a Live one are never the same attempt, even with the
+     same id. The id comes first, so a hidden one is still recognised. */
+  const attemptKey = (test: boolean, id: string) => `${id}:${test ? "test" : "live"}`;
   const byAttempt = new Map<string, typeof usable>();
-  for (const row of usable) byAttempt.set(row.attemptId!, [...(byAttempt.get(row.attemptId!) ?? []), row]);
+  for (const row of usable) {
+    const key = attemptKey(row.test, row.attemptId!);
+    byAttempt.set(key, [...(byAttempt.get(key) ?? []), row]);
+  }
 
   let ambiguous = false;
   for (const group of byAttempt.values()) {
     const last = group.at(-1)!;
+    if (last.test && byAttempt.has(attemptKey(false, last.attemptId!))) {
+      ambiguous = true;
+      add("error", "attempt_crosses_environments", "Test and Live events share this attempt_id. Mark every event of a Test attempt as Test, and use a new attempt_id in Live.", last.index);
+    }
     if (new Set(group.map((row) => row.account)).size > 1) {
       ambiguous = true;
       add("error", "attempt_crosses_accounts", "Two accounts share this attempt_id, so it can't be counted. Make one per attempt.", last.index);
@@ -164,9 +180,12 @@ export function checkEventSequence(input: unknown): SequenceReport {
   }
   for (const row of usable) {
     if (!row.retryOf) continue;
-    const parent = byAttempt.get(row.retryOf);
+    const parent = byAttempt.get(attemptKey(row.test, row.retryOf));
     if (row.retryOf === row.attemptId) add("error", "retry_of_itself", "retry_of must name an earlier attempt, not this one.", row.index);
-    else if (!parent) add("warning", "retry_not_found", "The attempt named in retry_of isn't in this file.", row.index);
+    else if (!parent && byAttempt.has(attemptKey(!row.test, row.retryOf))) {
+      ambiguous = true;
+      add("error", "retry_crosses_environments", `retry_of names a ${row.test ? "Live" : "Test"} attempt, but this one is ${row.test ? "Test" : "Live"}.`, row.index);
+    } else if (!parent) add("warning", "retry_not_found", "The attempt named in retry_of isn't in this file.", row.index);
     else {
       if (parent.some((item) => item.account !== row.account)) {
         ambiguous = true;
@@ -180,9 +199,9 @@ export function checkEventSequence(input: unknown): SequenceReport {
   const attempts = usable.length
     ? countAttempts(usable.map((row) => ({
         account: row.account,
-        attemptId: row.attemptId,
+        attemptId: attemptKey(row.test, row.attemptId!),
         occurredAt: new Date(row.occurred).toISOString(),
-        retryOf: row.retryOf,
+        retryOf: row.retryOf && attemptKey(row.test, row.retryOf),
         step: row.step!,
       })))
     : null;

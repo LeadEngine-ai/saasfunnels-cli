@@ -15,7 +15,7 @@ type Evidence = {
   steps: Array<{ completed: number; reached: number; step_key: string; title?: string }>;
 };
 type Release = { funnel_version_id: string; published_at: string; version_number: number };
-export type JourneyExpectation = { answer?: boolean; outcome?: boolean; retry?: string; steps?: string[] };
+export type JourneyExpectation = { answer?: boolean; outcome?: boolean; steps?: string[] };
 export type JourneyReport = {
   environment: "test";
   evidence: Evidence | null;
@@ -40,12 +40,11 @@ const object = (value: unknown): Json => (value && typeof value === "object" && 
 
 export function readExpectation(value: unknown): JourneyExpectation {
   const input = object(value);
-  const allowed = ["answer", "outcome", "retry", "steps"];
+  const allowed = ["answer", "outcome", "steps"];
   const bad = Object.keys(input).filter((key) => !allowed.includes(key));
   if (bad.length || !Object.keys(input).length) throw new TestJourneyError(`The expected file takes ${allowed.join(", ")}.`);
   if (input.steps !== undefined && (!Array.isArray(input.steps) || !input.steps.every((step) => typeof step === "string")))
     throw new TestJourneyError('"steps" is a list of step keys.');
-  if (input.retry !== undefined && typeof input.retry !== "string") throw new TestJourneyError('"retry" is the key of the action that fails, then works.');
   for (const key of ["answer", "outcome"])
     if (input[key] !== undefined && typeof input[key] !== "boolean") throw new TestJourneyError(`"${key}" is true or false.`);
   return input as JourneyExpectation;
@@ -117,14 +116,14 @@ export function buildTestJourney(input: {
       : verified > 0
         ? { detail: `Every outcome ${scope} was reversed.`, state: "reversed" }
         : { detail: `No outcome was confirmed ${scope}. A click or an answer isn't an outcome.`, state: "not_confirmed" };
-  const retry = retryCheck(evidence, journeys, Boolean(before), input.expect?.retry);
-  const linkage: Check = !recorded
-    ? { detail: "There's no visit to link.", state: "missing" }
-    : before && journeys === 1
-      ? { detail: "One visit arrived since the saved check, so these counts belong to it.", state: "linked" }
-      : { detail: "These are totals. They can't say which visit had which result.", state: "ambiguous" };
+  const retry = retryCheck(evidence);
+  /* An earlier visit can still move on after the saved check, so even one new
+     visit doesn't own these counts. */
+  const linkage: Check = recorded
+    ? { detail: "These are totals. They can't say which visit had which result.", state: "ambiguous" }
+    : { detail: "There's no visit to link.", state: "missing" };
 
-  const expected = input.expect ? compare(input.expect, evidence, { outcome, receipt, retry }) : null;
+  const expected = input.expect ? compare(input.expect, evidence, { outcome, receipt }) : null;
   const ok = expected ? expected.matched : receipt.state === "observed";
   return {
     ...base,
@@ -179,9 +178,10 @@ function subtract(now: Evidence, before: Evidence): Evidence {
   };
 }
 
-function retryCheck(evidence: Evidence, journeys: number, compared: boolean, wanted?: string): Check {
+/** Counts have no visit and no order, so they never confirm a retry. */
+function retryCheck(evidence: Evidence): Check {
   if (!evidence.actions) return { detail: "Actions couldn't be read.", state: "unknown" };
-  const keys = [...new Set(evidence.actions.map((action) => action.action_key))].filter((key) => !wanted || key === wanted);
+  const keys = [...new Set(evidence.actions.map((action) => action.action_key))];
   const has = (key: string, states: string[]) => evidence.actions!.some((action) => action.action_key === key && states.includes(action.state) && action.requests > 0);
   const both = keys.find((key) => has(key, ["failed", "expired"]) && has(key, ["succeeded"]));
   if (!both) {
@@ -189,12 +189,10 @@ function retryCheck(evidence: Evidence, journeys: number, compared: boolean, wan
       ? { detail: "An action failed and hasn't worked since.", state: "not_observed" }
       : { detail: "No action failed, so there was nothing to retry.", state: "not_observed" };
   }
-  return compared && journeys === 1
-    ? { detail: `${both} failed, then worked, in the same visit.`, state: "confirmed" }
-    : { detail: `${both} has a failure and a success, but they could be different visits.`, state: "ambiguous" };
+  return { detail: `${both} has a failure and a success. Counts can't show that they were the same visit, or which came first.`, state: "ambiguous" };
 }
 
-function compare(expect: JourneyExpectation, evidence: Evidence, checks: { outcome: Check; receipt: Check; retry: Check }) {
+function compare(expect: JourneyExpectation, evidence: Evidence, checks: { outcome: Check; receipt: Check }) {
   const differences: string[] = [];
   if (checks.receipt.state !== "observed") differences.push(checks.receipt.detail);
   for (const key of expect.steps ?? []) {
@@ -208,16 +206,15 @@ function compare(expect: JourneyExpectation, evidence: Evidence, checks: { outco
     if (checks.outcome.state === "unknown") differences.push(checks.outcome.detail);
     else if (expect.outcome !== (checks.outcome.state === "confirmed")) differences.push(expect.outcome ? checks.outcome.detail : "An outcome was confirmed.");
   }
-  if (expect.retry && checks.retry.state !== "confirmed") differences.push(checks.retry.detail);
   return { differences, matched: !differences.length };
 }
 
 function nextCheck(input: { before: boolean; expected: { matched: boolean } | null; journeys: number; outcome: Check; receipt: Check; retry: Check }) {
   if (input.receipt.state !== "observed") return "Open the Funnel from your app in Test and finish it, then run this again.";
-  if (input.retry.state === "ambiguous" && !input.before)
-    return "Save this result with --json, finish one Test visit that fails and then works, then run this again with --since and the saved file.";
   if (input.before && input.journeys > 1) return "More than one visit arrived. Save a new result, then finish just one Test visit.";
   if (input.expected?.matched) return "This matches what you expected in Test. It says nothing about Live.";
+  if (input.retry.state === "ambiguous")
+    return 'To check the retry, ask your agent for get_funnel_results with environment "test". Its recoveries follow each visit.';
   if (input.outcome.state === "not_confirmed") return "Finish the action in Test and check that your server or Stripe reports the result.";
   return "Compare the differences with your Test visit, fix one thing, then test again.";
 }

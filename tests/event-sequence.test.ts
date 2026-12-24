@@ -84,6 +84,39 @@ describe("event sequences", () => {
     expect(codes([event("attempted", 0, { funnel_version_id: first }), event("succeeded", 1, { funnel_version_id: second })])).toContain("error:attempt_crosses_releases");
   });
 
+  it("keeps Test and Live attempts apart, even with the same id", () => {
+    const test = { environment: "test" };
+    const shared = checkEventSequence([event("attempted", 0, test), event("failed", 1, test), event("attempted", 2), event("succeeded", 3)]);
+    expect(shared).toMatchObject({
+      attempts: { completed: 1, failed: 1, recovered: 0, total: 2 }, ok: false,
+      results: { linkage: { state: "ambiguous" }, successful_retry: { state: "not_in_file" } },
+    });
+    expect(shared.issues.map((issue) => issue.code)).toEqual(["attempt_crosses_environments"]);
+    // An unmarked event is Live, so a half-marked attempt can't pass.
+    expect(codes([event("attempted", 0, test), event("succeeded", 1)])).toContain("error:attempt_crosses_environments");
+    const whole = [event("attempted", 0, test), event("failed", 1, test), event("succeeded", 2, test)];
+    expect(checkEventSequence(whole)).toMatchObject({ attempts: { recovered: 1, total: 1 }, issues: [], ok: true });
+  });
+
+  it.each([{ environment: "test" }, { is_test: true }, { test_mode: "true" }, { livemode: false }])("never ties a retry marked %j to a Live attempt", (mark) => {
+    const retry = (first: Event, second: Event) => checkEventSequence([
+      event("attempted", 0, first), event("failed", 1, first),
+      event("attempted", 5, { attempt_id: "att_2", retry_of: "att_1", ...second }),
+      event("succeeded", 6, { attempt_id: "att_2", retry_of: "att_1", ...second }),
+    ]);
+    for (const report of [retry({}, mark), retry(mark, {})]) {
+      expect(report).toMatchObject({ attempts: { completed: 1, failed: 1, recovered: 0, total: 2 }, ok: false, results: { linkage: { state: "ambiguous" } } });
+      expect(new Set(report.issues.map((issue) => issue.code))).toEqual(new Set(["retry_crosses_environments"]));
+    }
+    expect(retry(mark, mark)).toMatchObject({ attempts: { recovered: 1, total: 1 }, ok: true });
+  });
+
+  it("doesn't join attempts through a hidden id", () => {
+    const hidden = { retry_of: "[redacted]" };
+    expect(checkEventSequence([event("attempted", 0, hidden), event("failed", 1, hidden), event("attempted", 2, { attempt_id: "att_2", ...hidden }), event("succeeded", 3, { attempt_id: "att_2", ...hidden })]).attempts)
+      .toMatchObject({ recovered: 0, total: 2 });
+  });
+
   it("checks the order things can happen in", () => {
     expect(codes([event("attempted", 5), event("succeeded", 1)])).toContain("error:result_before_attempt");
     expect(codes([event("succeeded", 1)])).toContain("error:attempt_not_recorded");

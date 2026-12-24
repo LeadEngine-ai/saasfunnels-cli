@@ -100,7 +100,7 @@ saasfunnels events sample --sequence > report-export.json      # an export that 
 saasfunnels events validate --sequence report-export.json --json
 ```
 
-This checks the file on your computer: order, duplicates, resends, account and attempt IDs, and fields that would be blanked. It returns separate results for local validity, receipt, retry, outcome and linkage. Receipt is always `not_checked` here, and a retry or outcome is `simulated`. Exit 0 means the sequence is valid, 1 means it needs fixing, and 2 means the file couldn't be read.
+This checks the file on your computer: order, duplicates, resends, account and attempt IDs, and fields that would be blanked. It returns separate results for local validity, receipt, retry, outcome and linkage. Receipt is always `not_checked` here, and a retry or outcome is `simulated`. Test and Live attempts are never joined, even through `retry_of`. Exit 0 means the sequence is valid, 1 means it needs fixing, and 2 means the file couldn't be read.
 
 ```bash
 saasfunnels funnels verify <funnel_id> --environment test --json > before.json
@@ -108,7 +108,7 @@ saasfunnels funnels verify <funnel_id> --environment test --json > before.json
 saasfunnels funnels verify <funnel_id> --environment test --since before.json --expect expected.json --json
 ```
 
-This reads counts for one published version in Test. It never falls back to Live, sends an event or completes a step. With `--since` it reports only what's new, and it confirms a retry only when exactly one visit can explain it. Exit 0 means the visit or your expectation was confirmed, 1 means it wasn't, and 2 means the check couldn't run or the answer wasn't for this workspace, Funnel, version or Test.
+This reads counts for one published version in Test. It never falls back to Live, sends an event or completes a step. With `--since` it reports only what's new. Counts can't show which visit had which result, or in what order, so a failure and a success are reported as `ambiguous`, never as a confirmed retry. To check a retry, ask your agent for `get_funnel_results` in Test: its `recoveries` follow each visit. Exit 0 means the visit or your expectation was confirmed, 1 means it wasn't, and 2 means the check couldn't run or the answer wasn't for this workspace, Funnel, version or Test.
 
 ### Warn when a pull request may stop an event
 

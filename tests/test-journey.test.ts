@@ -50,26 +50,39 @@ describe("funnels verify", () => {
     expect(requests).toEqual(["/api/developer-tools/workspace", `/api/developer-tools/funnels/${funnel}/test-journey?environment=test`]);
   });
 
-  it("confirms a recovered action only when one new visit can explain it", async () => {
+  it("reports only what's new since the saved check", async () => {
     const before = evidence({ actions: [action("failed", 4), action("succeeded", 9)], displays: 12, journeys: 12, outcomes: { reversed: 0, verified: 9 }, steps: [{ completed: 9, reached: 12, step_key: "offer" }] });
     const saved = await verify(journey(before));
-    expect(saved.report.results).toMatchObject({ linkage: { state: "ambiguous" }, successful_retry: { state: "ambiguous" } });
     expect(saved.report.release.funnel_version_id).toBe(version);
+    const now = journey({
+      ...before, actions: [action("failed", 4), action("succeeded", 10)], displays: 13, journeys: 13,
+      outcomes: { reversed: 0, verified: 10 }, steps: [{ completed: 10, reached: 13, step_key: "offer" }],
+    });
+    const { code, report } = await verify(now, { args: ["--since", "before.json", "--expect", "expected.json"], files: { "before.json": saved.report, "expected.json": { outcome: true, steps: ["offer"] } } });
+    expect(code).toBe(0);
+    expect(report).toMatchObject({
+      evidence: { actions: [action("succeeded", 1)], journeys: 1, outcomes: { verified: 1 } }, expected: { matched: true },
+      results: { confirmed_outcome: { state: "confirmed" }, linkage: { state: "ambiguous" }, successful_retry: { state: "not_observed" } },
+    });
+  });
 
-    const run = (visits: number) => journey({
-      ...before, actions: [action("failed", 5), action("succeeded", 10)], displays: 12 + visits, journeys: 12 + visits,
-      outcomes: { reversed: 0, verified: 10 }, steps: [{ completed: 10, reached: 12 + visits, step_key: "offer" }],
-    });
-    const options = { args: ["--since", "before.json", "--expect", "expected.json"], files: { "before.json": saved.report, "expected.json": { outcome: true, retry: "start_trial", steps: ["offer"] } } };
-    const second = await verify(run(1), options);
-    expect(second.code).toBe(0);
-    expect(second.report).toMatchObject({
-      evidence: { journeys: 1, outcomes: { verified: 1 } }, expected: { matched: true },
-      results: { confirmed_outcome: { state: "confirmed" }, linkage: { state: "linked" }, successful_retry: { state: "confirmed" } },
-    });
-    const crowded = await verify(run(2), options);
-    expect(crowded.code).toBe(1);
-    expect(crowded.report.results.successful_retry.state).toBe("ambiguous");
+  // Each case leaves one new visit, one new failure and one new success.
+  it.each([
+    ["an earlier pending action worked and the new visit failed", [action("pending", 1)], [action("failed", 1), action("succeeded", 1)]],
+    ["the new visit worked first, then failed", [], [action("succeeded", 1), action("failed", 1)]],
+    ["the new visit failed first, then worked", [], [action("failed", 1), action("succeeded", 1)]],
+  ])("never confirms a retry from counts when %s", async (_name, earlier, later) => {
+    const saved = await verify(journey({ actions: earlier, displays: 1, journeys: 1 }));
+    const { report } = await verify(journey({ actions: later, displays: 2, journeys: 2 }), { args: ["--since", "before.json"], files: { "before.json": saved.report } });
+    expect(report.evidence).toMatchObject({ actions: later, journeys: 1 });
+    expect(report.results).toMatchObject({ linkage: { state: "ambiguous" }, successful_retry: { state: "ambiguous" } });
+    expect(report.next_check).toContain("get_funnel_results");
+  });
+
+  it("won't take an expected retry it can't check", async () => {
+    const { code, report } = await verify(journey({ journeys: 1 }), { args: ["--expect", "expected.json"], files: { "expected.json": { retry: "start_trial" } } });
+    expect(code).toBe(2);
+    expect(report.error).toContain("answer, outcome, steps");
   });
 
   it("shows nothing new when the same check runs twice", async () => {
