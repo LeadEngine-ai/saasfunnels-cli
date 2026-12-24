@@ -48,6 +48,7 @@
   "scripts": {
     "build": "node scripts/build.mjs",
     "prepack": "npm run build",
+    "sync:contracts": "node scripts/sync-runtime-contracts.mjs",
     "test": "vitest run",
     "test:cli": "vitest run tests/cli.test.ts",
     "test:mcp": "vitest run tests/mcp.test.ts",

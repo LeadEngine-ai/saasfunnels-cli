@@ -1,4 +1,186 @@
-var DIRECT_API_AGENT_HANDOFF_VERSION = "2026-06-28.1";
+function exampleExportEvents(attemptId = "att_4f9c2b7d1e6a8035bc21") {
+  const event = (suffix, minute, extra, properties = {}) => ({
+    account_id: "acct_123",
+    event_id: `report.export:${attemptId}:${suffix}`,
+    ...extra,
+    properties: { action: "report.export", attempt_id: attemptId, ...properties },
+    timestamp: `2026-12-20T15:0${minute}:00.000Z`,
+    user_id: "user_456"
+  });
+  return [
+    event("attempted", 0, { event_kind: "product_action", event_name: "report_export_attempted" }),
+    event("failed:1", 1, { event_name: "report_export_failed", semantic_type: "support_friction" }, { reason_code: "timeout" }),
+    event("succeeded", 3, { event_name: "report_export_succeeded", semantic_type: "usage" })
+  ];
+}
+var exampleCode = `// attemptId: made once when the customer starts, and reused for every retry.
+// tryNumber: 1, then 2, and so on, from your own saved job.
+export async function exportReport({ account, user, report, attemptId, tryNumber }) {
+  const track = (name, id, fields, details = {}) =>
+    sendEvent({
+      event_id: \`report.export:\${attemptId}:\${id}\`,
+      event_name: name,
+      account_id: account.id,
+      user_id: user.id,
+      timestamp: new Date().toISOString(),
+      ...fields,
+      properties: { action: "report.export", attempt_id: attemptId, ...details },
+    });
+
+  track("report_export_attempted", "attempted", { event_kind: "product_action" });
+
+  // Your existing plan check. Role and security refusals are not sent.
+  if (!planAllowsExport(account)) {
+    track("report_export_blocked", "blocked", { semantic_type: "limit_friction" }, {
+      feature_key: "reports",
+      denial_reason: "plan_excluded",
+    });
+    return { status: "upgrade_needed" };
+  }
+
+  try {
+    const file = await buildAndSaveExport(report);
+    track("report_export_succeeded", "succeeded", { semantic_type: "usage" });
+    return { status: "ready", file };
+  } catch (error) {
+    track("report_export_failed", \`failed:\${tryNumber}\`, { semantic_type: "support_friction" }, {
+      reason_code: error.name === "TimeoutError" ? "timeout" : "export_error",
+    });
+    throw error;
+  }
+}
+
+// Tracking never slows down or breaks the export.
+function sendEvent(event) {
+  const sent = fetch("https://app.saasfunnels.com/api/events/ingest", {
+    method: "POST",
+    signal: AbortSignal.timeout(2000),
+    headers: {
+      Authorization: \`Bearer \${process.env.SAASFUNNELS_INGEST_API_KEY}\`,
+      "Content-Type": "application/json",
+    },
+    body: JSON.stringify(event),
+  }).catch(() => undefined);
+  // On serverless hosts, pass \`sent\` to the platform's waitUntil.
+  return sent;
+}`;
+var actionInstrumentationGuidance = `## Measure one valuable action
+
+Use this for one action a customer takes, such as exporting a report or importing a CSV. A finished action alone never shows how many people tried and failed.
+
+**While you build a feature:** when you add or change an action customers care about, propose its missing events in the same change. Don't wait to be asked, and don't start a site-wide tracking project. Say what you'd add and why in one or two lines, then wait for approval before editing.
+
+### Before you propose anything
+
+1. Find the server handler for the action, the place that checks the plan or limit, where the result is saved, and every way it can fail.
+2. List what is already sent for it, including PostHog, Segment, Stripe and the Web SDK. When the SaaSFunnels MCP is connected, call \`get_measurement_coverage\` with a stable action name such as \`report.export\` and the event names you found.
+3. Propose only the missing steps. Keep existing names and ids. If every step already arrives, say so and add nothing.
+
+### The events
+
+| Step | Event | Send it | Also send |
+| --- | --- | --- | --- |
+| Attempted | \`report_export_attempted\` | When the server takes the request, before the work starts | \`event_kind: "product_action"\` |
+| Blocked | \`report_export_blocked\` | Where your own check stops it because of a plan or limit | \`semantic_type: "limit_friction"\`, \`feature_key\`, \`denial_reason\` |
+| Failed | \`report_export_failed\` | Where the work ends in an error or times out | \`semantic_type: "support_friction"\`, \`reason_code\` |
+| Succeeded | \`report_export_succeeded\` | After the result is saved | \`semantic_type: "usage"\` |
+
+- Every event carries \`account_id\`, and \`action\` and \`attempt_id\` in \`properties\`. Name the property \`action\`, not \`action_key\`.
+- \`attempt_id\` stands for one thing the customer is trying to do. Make a random one when they start and reuse it for each retry. Keep it under 32 characters, so not a standard UUID: longer values are blanked. If they give up and start again later, make a new one and add \`retry_of\` with the earlier id.
+- \`event_id\` is \`<action>:<attempt_id>:<step>\`, and a failure ends with the try number. A resend then never counts twice.
+- \`reason_code\` and \`denial_reason\` come from a short fixed list, such as \`timeout\` or \`plan_excluded\`. Never send the error message, stack trace, file name or anything the customer typed.
+- Don't send a recovery event. A failure and a later success with the same \`attempt_id\` already show it.
+- A click in the browser shows intent. Send it separately, if at all, and never as the attempt or the result.
+- If delivery fails, the customer's action still works.
+- Send \`first_csv_import_completed\` with \`semantic_type: "activation"\` only when the founder says the first import is when a customer gets value, and saved data proves it is the first for that account.
+
+### Worked example: an export that times out, then works
+
+\`\`\`js
+${exampleCode}
+\`\`\`
+
+The first try times out and the second works. SaaSFunnels receives one attempt, one failure and one success, and counts one recovered attempt:
+
+\`\`\`json
+${JSON.stringify(exampleExportEvents(), null, 2)}
+\`\`\`
+
+### When to stop and say so
+
+- **No server code**, such as a static site or a mobile or desktop app that calls another company's API directly: the browser or app can show intent, but nothing can prove the result. Say which step can't be measured. Never put the secret key in the app.
+- **More than one possible account**, or no account on the request: don't guess. Report which handler needs an account first. If one person is one customer in this app, use that person's stable id as \`account_id\`.
+- **The work finishes somewhere else**, such as a queue or another provider: carry \`attempt_id\` through the job and send the result where it is saved. If the outcome never comes back, leave the attempt open. Don't record a failure you can't confirm.
+- **A language or framework you can't trace safely:** name the files you checked and leave it for a developer.
+
+### Check it
+
+In Test, make one attempt fail safely, then retry it with the same \`attempt_id\`. Check that one failure and one success arrive, send one event again and check that nothing is counted twice.
+`;
+function measurementTaskMarkdown({ action, label, task, verdict }) {
+  if (!task) {
+    return verdict === "measurable" ? `## This action: ${label}
+
+Every step of \`${action}\` already arrives. Don't add or rename any events.
+` : `## This action: ${label}
+
+SaaSFunnels couldn't tell what is missing for \`${action}\`, so there is no change to make yet. Find the events the app already sends for it, then ask for coverage again with those names. Don't add events on a guess.
+`;
+  }
+  const changes = task.changes.map((change, index) => {
+    const lead = change.kind === "add_event" ? `Add \`${change.eventName}\`.` : change.kind === "add_properties" ? `Add properties to \`${change.eventName}\`.` : change.eventName ? `\`${change.eventName}\`:` : "";
+    const details = [
+      change.location ? `Where: \`${change.location}\`` : null,
+      change.properties.length ? `Properties: ${change.properties.map((name) => `\`${name}\``).join(", ")}` : null,
+      change.semanticType ? `\`semantic_type\`: \`${change.semanticType}\`` : null,
+      change.eventKind ? `\`event_kind\`: \`${change.eventKind}\`` : null,
+      change.eventId ? `\`event_id\`: \`${change.eventId}\`` : null
+    ].filter(Boolean);
+    return [`${index + 1}. ${[lead, change.trigger].filter(Boolean).join(" ")}`, ...details.map((detail) => `   - ${detail}`)].join("\n");
+  });
+  return `## This action: ${label}
+
+${task.reason}
+
+Show the founder this change and wait for a yes before editing. Make only these changes:
+
+${changes.join("\n")}
+${task.keep.length ? `
+Already sent, so keep as is: ${task.keep.map((name) => `\`${name}\``).join(", ")}
+` : ""}
+Then check it: ${task.verify}
+`;
+}
+
+var revenueEventCoverage = `## Revenue event coverage
+
+Audit every applicable family below. Keep existing useful instrumentation; add missing high-signal events rather than duplicating connected sources. A short starter list is not a completeness checklist. Report each family as existing, implemented, not applicable, or deferred with its exact blocker. Do not claim full coverage after adding only 3\u20136 events.
+
+| Family | Example names | Trigger and authority |
+| --- | --- | --- |
+| Activation and login | account_signed_up, account_activated, user_logged_in, first_value_completed | Trusted signup/session or durable first-value completion. Prove first occurrence race-safely. |
+| Valuable feature use | feature_used, workflow_completed, report_exported | Successful product operation; use stable feature_key and bounded quantities. Metered usage belongs on the server. |
+| Feature access blocked | paywall_blocked | A real attempt denied because the current plan excludes feature_key. Record current_plan, required_plan when known, and a bounded denial_reason. A hidden menu is not an attempt; a role/security denial is not a commercial gate. |
+| Plan and usage limits | usage_limit_hit, quota_warning_shown | Actual quota decision or warning. Include feature_key, limit_name, limit_type (seats/storage/API/etc.), used, allowance, and period when known. A plan limit hit is limit friction; distinguish nearing a limit from reaching it. |
+| Upgrade and checkout intent | upgrade_clicked, pricing_viewed, checkout_started | Deliberate browser interaction or backend-created checkout session. Never infer a completed purchase from a click. |
+| Cancellation intent | cancel_flow_started, subscription_cancel_clicked | User enters cancellation or explicitly selects it, before cancellation completes. Keep this separate from scheduled or effective cancellation. |
+| Downgrade intent | downgrade_clicked, plan_down_selected | Deliberate choice of a lower plan before the backend confirms the change. |
+| Subscription changes | subscription_updated, plan_changed, cancel_completed, downgrade_completed, subscription_paused | Stripe or the authoritative billing backend confirms the transition. Preserve previous/current plan, status, effective_at and cancel_at_period_end when available. |
+| Trial lifecycle | trial_started, trial_ending, trial_ended | Use authoritative trial_started_at/trial_ends_at and trial state. Trial ending requires a provider event or a scheduled backend threshold check, not a page view. Deduplicate by trial episode and threshold; do not send a second event when connected billing already supplies it. |
+| Billing health and recovery | invoice_payment_failed, payment_succeeded, payment_method_updated | Provider-confirmed status or recovery. Include bounded subscription_status, currency and amounts only when known. Distinguish past_due/unpaid from a successful payment. |
+| Team growth and top-ups | team_member_invited, workspace_member_joined, seat_added, topup_purchased | Persisted membership/seat changes and confirmed credit purchases. |
+| Integration and support friction | integration_configured, sync_failed, setup_failed, support_needed | Durable integration results or meaningful failures, using bounded error codes; no raw logs, tickets, or support text. |
+
+Use existing semantic families: cancel_intent, downgrade_intent, upgrade_intent, limit_friction, billing_lifecycle, checkout, activation, usage, login, team_expansion, topup, integration_connected, and support_friction. Browser intent uses the Web SDK or an existing connected event source. Backend outcomes use Direct API only where that backend is authoritative. Stripe remains authoritative for connected billing and trial facts. If a custom Web SDK event name is used, verify its normalized family instead of assuming the name alone maps correctly.
+
+A feature gate can report an attempted blocked action only when the application has a real gate/entitlement decision to instrument. Static feature discovery does not observe those attempts or add event calls by itself. Reuse the application's existing authorization and entitlement owners; do not create a new access-control system just to track events.
+
+When using discovery findings as instrumentation inputs, check their coverage tasks and source locations first. A frontend scan does not establish backend coverage; unsupported languages, dynamic entitlements, add-ons, capacity bands, and trials may require developer review. Use the customer's authoritative feature keys and current Catalog configuration. Publishing a discovery proposal configures the reviewed catalog; it does not implement a gate or add event calls. Keep RBAC/security denials separate from paid-plan denials, and take quota units/reset periods from reviewed application semantics rather than guessing.
+
+Do not fabricate unsupported events, timers, feature-to-plan relationships, or successful outcomes. Do not enable broad autocapture. Use stable account identity, deterministic IDs for retryable outcomes, and bounded reason codes; never collect free-text cancellation reasons or personal/support content.
+`;
+
+var DIRECT_API_AGENT_HANDOFF_VERSION = "2026-12-24.1";
 var ingestKeyPlaceholder = "<SAASFUNNELS_INGEST_KEY>";
 var skillName = "saasfunnels-event-discovery";
 function directApiSamplePayload() {
@@ -15,7 +197,7 @@ function directApiSamplePayload() {
       plan: "starter",
       seat_count: 10,
       trial_ends_at: "2026-06-28T12:00:00.000Z",
-      usage_ratio: 0.93,
+      usage_ratio: 1,
       user_count: 7
     },
     semantic_type: "limit_friction",
@@ -55,17 +237,18 @@ function eventPlanMarkdown(eventPlan) {
 ${families}
 `;
 }
-function buildBriefMarkdown(endpoint, eventPlan) {
+function buildBriefMarkdown(endpoint, eventPlan, measurement) {
   return `# Install SaaSFunnels Direct API
 
 You are adding SaaSFunnels Direct API events to this customer application. Treat Direct API as backend/source-of-truth instrumentation for durable product, billing, setup, usage, and lifecycle events. This is different from the Web SDK: Direct API uses a secret server-side ingest key and should not run in browser, mobile, desktop, or public client code.
-
+${measurement ? `
+${measurementTaskMarkdown(measurement)}` : ""}
 ## Install values
 
 - Endpoint: \`${endpoint}\`
 - Auth header: \`Authorization: Bearer ${ingestKeyPlaceholder}\`
 - Environment variable: \`SAASFUNNELS_INGEST_API_KEY=${ingestKeyPlaceholder}\`
-- Help article: \`https://docs.saasfunnels.com/integrations-and-sources/direct-api-installation\`
+- Help article: \`https://docs.saasfunnels.com/developers/server-events-api\`
 
 ## Direct API-first event discovery
 
@@ -95,7 +278,7 @@ Use the Web SDK instead for browser-only intent before backend state changes, vi
 
 ## Event contract
 
-- Every P0/P1 event must include \`account_id\`.
+- Every event must include a stable \`account_id\`.
 - Include \`user_id\` when a user caused the event.
 - Use static lower_snake_case event names and property names.
 - Emit authoritative events after durable database, provider, billing, or credential persistence succeeds.
@@ -135,28 +318,8 @@ Good default implementation:
 6. Add tests or a manual smoke path for one account-scoped event.
 7. Verify in SaaSFunnels under Settings > Integrations > Direct API > Activity.
 
-## Events to add first
-
-Start with a small allowlist. Prefer completed backend state changes over generic activity.
-
-| Event family | What to look for in server code | Example event names | Useful properties | Direct API guidance |
-| --- | --- | --- | --- | --- |
-| Activation / first value | Durable onboarding completion, first successful setup, first useful output persisted | \`account_activated\`, \`first_value_completed\`, \`onboarding_completed\` | \`plan\`, \`feature\`, \`value\`, \`step\`, optional sentiment fields | Strong Direct API fit when persisted state proves completion. |
-| High-value usage | Completed workflow, export, generation, report, API operation, metered usage, key feature use | \`feature_used\`, \`workflow_completed\`, \`report_exported\`, \`api_credits_used\`, \`generation_completed\`, \`sync_completed\` | \`feature_key\`, \`feature_area\`, \`is_key_feature\`, \`is_premium\`, \`value\`, \`quantity\`, \`usage_ratio\`, \`allowance\` | Prefer Direct API for metered or billable usage and server-confirmed operations. Use properties for feature identity instead of dynamic event names. |
-| Limit friction | Server-side quota decision, usage cap, paywall block, overage warning | \`limit_hit\`, \`quota_blocked\`, \`overage_prompt_viewed\` | \`usage_ratio\`, \`allowance\`, \`plan\`, \`feature\`, \`value\`, sentiment fields | Strong Direct API fit when limit calculation happens server-side. |
-| Checkout | Checkout started/completed/abandoned, payment page opened, payment flow completed | \`checkout_started\`, \`checkout_completed\`, \`checkout_abandoned\` | \`plan\`, \`target_plan\`, \`value\`, \`currency\`, \`billing_period\` | Stripe/backend should be authoritative for completed payment. Web SDK can supplement earlier starts or abandons. |
-| Billing lifecycle | Subscription, invoice, payment, plan, or billing-status state changed | \`subscription_updated\`, \`subscription_upgraded\`, \`invoice_payment_failed\`, \`payment_succeeded\`, \`plan_changed\` | \`plan\`, \`previous_plan\`, \`current_plan\`, \`subscription_status\`, \`billing_signal_type\`, \`value\`, \`currency\` | Prefer Stripe when connected. Use Direct API only when the product backend is the billing source of truth. |
-| Downgrade or cancel | Downgrade confirmed, cancellation confirmed, pause subscription completed | \`downgrade_completed\`, \`cancel_completed\`, \`subscription_paused\` | \`plan\`, \`reason_code\`, \`source\`, sentiment fields | Use bounded reason codes only. Do not send free-text cancellation reasons. |
-| Team expansion | Invite persisted, seat added, member joined, role assigned | \`team_member_invited\`, \`seat_added\`, \`role_assigned\` | \`quantity\`, \`role\`, \`plan\` | Prefer Direct API for confirmed invite/seat creation. Web SDK can capture pre-submit intent. |
-| Integration connected | OAuth success persisted, data source connected, destination enabled | \`integration_connected\`, \`oauth_connected\`, \`destination_configured\` | \`integration\`, \`provider\`, \`step\`, sentiment fields | Emit only after credentials/configuration are persisted. Never send provider tokens or webhook secrets. |
-| Product or support friction | Failed job persisted, sync failure recorded, blocked setup state, support-worthy product error | \`sync_failed\`, \`setup_failed\`, \`support_needed\` | \`feature\`, \`error_code\`, \`severity\`, sentiment fields | Use bounded error codes/statuses. Do not send raw logs, stack traces, support messages, or user-entered text. |
-
-Coverage guidance:
-
-- Add 3 to 6 high-signal events first; do not send every backend log or analytics event.
-- Prefer events across at least two families if possible, for example activation plus usage, or usage plus limit friction.
-- Keep event names stable across sources. If Web SDK, PostHog, Segment, or Stripe later sends the same business event, use the same \`event_name\` and account ID.
-- When in doubt, choose durable completion events over generic page views, modal opens, hovers, debug logs, or local UI toggles.
+${revenueEventCoverage}
+${actionInstrumentationGuidance}
 
 ## Payload example
 
@@ -218,12 +381,16 @@ Use this skill to inspect an app and decide which events should be sent to SaaSF
 
 - Endpoint: \`${endpoint}\`
 - Auth header: \`Authorization: Bearer ${ingestKeyPlaceholder}\`
-- Store the real ingest key in backend/server environment variables only.
+- Store the real ingest key as \`SAASFUNNELS_INGEST_API_KEY\` in backend/server environment variables only. Obtain it from Settings \u2192 Integrations \u2192 Direct API only when adding Direct API delivery; it is separate from the discovery and Funnel server keys. Existing connected sources do not need this extra key.
 - Never expose the ingest key in browser, mobile, desktop, or public client code.
-- Every P0/P1 event needs \`account_id\`; use \`user_id\` only as actor context.
+- Every event needs a stable \`account_id\`; use \`user_id\` only as actor context.
 - Include default account facts in bounded \`properties\` when available: \`account_created_at\`, \`plan\`, \`subscription_status\`, \`is_in_trial\`, \`trial_ends_at\`, \`user_count\`, \`active_user_count\`, and \`seat_count\`.
 - Emit backend/server events after durable database, credential, billing, OAuth, or provider persistence succeeds.
 - Keep analytics failures non-blocking for product flows.
+
+## Scope
+
+This skill owns event discovery and instrumentation. It does not install the Funnel runtime, implement payment actions, discover/approve product catalogs, or configure GitHub automation. For full installation, also execute the current instructions copied from Setup \u2192 Install and deploy. Never report installation complete from this skill alone.
 
 ## Discovery Workflow
 
@@ -246,19 +413,8 @@ Capture the ordinary account facts SaaSFunnels needs for account tracking and si
 
 Send these as bounded event properties or account traits from source-of-truth backend state. Do not send raw user lists, emails, support text, secrets, tokens, cookies, query strings, or free-form cancellation text.
 
-## Good First Events
-
-- \`account_signed_up\`
-- \`account_activated\`
-- \`user_logged_in\`
-- \`usage_limit_hit\`
-- \`upgrade_clicked\`
-- \`checkout_started\`
-- \`checkout_completed\`
-- \`team_member_invited\`
-- \`integration_configured\`
-- \`destination_configured\`
-- \`support_friction_seen\`
+${revenueEventCoverage}
+${actionInstrumentationGuidance}
 
 ## Setup Milestones
 
@@ -279,6 +435,14 @@ Do not send raw PII, passwords, tokens, cookies, signatures, auth headers, API k
 ## Smoke Test
 
 Send one account-scoped activation or usage event from backend/server code. Verify raw ingest, normalized event, expected account identity, stable source event id, useful rejection diagnostics, and no stored secrets or raw PII.
+
+## Working with guided configuration review
+
+For installation questions, use the current prompt copied from **Review your plans**. Keep this skill focused on event instrumentation. Supply application facts to the setup installer; do not manually publish catalog configuration to make a discovery test appear complete.
+
+Preserve explicit quota units, periods, aggregation, included allowances, and quantity-source semantics. Ten included members and twelve total members means two additional units. A source already reporting two additional units must not subtract ten again. Unknown facts remain unresolved.
+
+Corrected normalized declarations belong in \`.saasfunnels/setup-pricing.json\`. Question explanations belong in \`.saasfunnels/setup-answers.json\` with the supplied id and fingerprint, a \`configuration\`, \`not_applicable\`, or \`unresolved\` disposition, and a bounded reason. A configuration answer includes \`configuration: [{planKey, featureKey}]\` or \`[{planKey, componentKey}]\` referencing corrected declarations. Keep required unsupported behavior unresolved. Do not include source content or credentials. Run \`npx --yes saasfunnels@latest setup run\` after changing these files; \`--resume\` applies only to unchanged interrupted work. The installer requests upload approval, and a workspace administrator separately reviews and publishes configuration.
 `;
 }
 function buildCursorRuleContents(endpoint, eventPlan) {
@@ -295,21 +459,35 @@ When asked to instrument SaaSFunnels, inspect the app first and add only revenue
 - Auth: \`Authorization: Bearer ${ingestKeyPlaceholder}\`
 - Send from backend/server code only.
 - Never expose the ingest key in browser, mobile, desktop, or public client code.
-- Every P0/P1 event must include \`account_id\`.
+- Every event must include a stable \`account_id\`.
 - Include default SaaS account facts when available: signup date, login events, plan/status, trial state, user counts, active users, and seat counts. Stripe is authoritative for billing/trial facts when connected.
 - Prefer completed backend state changes over client clicks.
 - Use static lower_snake_case names and compact properties.
 - Require deterministic IDs for retries and race-safe state for \`first_*\` milestones.
 - Do not send raw PII, auth headers, tokens, API keys, invite links/codes, webhook URLs, query strings, full request/response bodies, or raw free-form text.
 
-Prioritize activation, usage, limit friction, upgrade intent, checkout, downgrade/cancel intent, team expansion, setup milestones, and support friction. Smoke-test one account-scoped event and verify raw ingest, normalization, account identity, and redaction.
+${revenueEventCoverage}
+${actionInstrumentationGuidance}
+
+Smoke-test each implemented event family and verify raw ingest, normalization, account identity, and redaction.
 ${eventPlanMarkdown(eventPlan)}
 `;
 }
-function buildPrompt(toolLabel, endpoint, eventPlan) {
+function buildPrompt(toolLabel, endpoint, eventPlan, measurement) {
+  if (measurement) {
+    return `Use the installed SaaSFunnels Event Discovery guidance for ${toolLabel}. Work on one action only.
+
+Endpoint: ${endpoint}
+Auth placeholder: Authorization: Bearer ${ingestKeyPlaceholder}
+
+${measurementTaskMarkdown(measurement)}
+Send events from server code only, with a stable account_id. Never paste the real key, an error message, a full URL or customer content. If tracking fails, the customer's action must still work.`;
+  }
   const eventPlanText = eventPlan?.eventFamilies.length ? `
 Selected revenue motions: ${eventPlan.selectedUseCases.join(", ") || "not selected"}.
-Prioritize event families: ${eventPlan.eventFamilies.slice(0, 8).map((family) => `${family.semanticType} (${family.required ? "required" : "helpful"})`).join(", ")}.
+Prioritize event families: ${eventPlan.eventFamilies.slice(0, 8).map(
+    (family) => `${family.semanticType} (${family.required ? "required" : "helpful"})`
+  ).join(", ")}.
 ` : "";
   return `Use the installed SaaSFunnels Event Discovery guidance for ${toolLabel}. Inspect this codebase and implement the first safe Direct API events.
 
@@ -320,7 +498,7 @@ ${eventPlanText}
 Requirements:
 - Use backend/server code only.
 - Do not expose or paste the real ingest key.
-- Require account_id for P0/P1 events.
+- Require a stable account_id for every event.
 - Include default SaaS account facts when available: signup date, login events, plan/status, trial state, user counts, active users, and seat counts.
 - Treat Stripe as authoritative for billing/trial facts when connected.
 - Prefer completed durable state changes.
@@ -331,7 +509,9 @@ Requirements:
 function buildInstallCommand(targetPath, fileContents) {
   const delimiter = "SAASFUNNELS_EVENT_DISCOVERY_INSTALL";
   if (fileContents.includes(delimiter)) {
-    throw new Error("Install command delimiter appears in generated file contents.");
+    throw new Error(
+      "Install command delimiter appears in generated file contents."
+    );
   }
   const targetDir = targetPath.split("/").slice(0, -1).join("/");
   return `mkdir -p ${targetDir}
@@ -344,21 +524,26 @@ function toolHandoff(input) {
     fileContents: input.fileContents,
     installCommand: buildInstallCommand(input.targetPath, input.fileContents),
     label: input.label,
-    prompt: buildPrompt(input.label, input.endpoint, input.eventPlan),
+    prompt: buildPrompt(input.label, input.endpoint, input.eventPlan, input.measurement),
     targetPath: input.targetPath
   };
 }
-function getDirectApiAgentHandoff({ endpoint, eventPlan }) {
+function getDirectApiAgentHandoff({
+  endpoint,
+  eventPlan,
+  measurement
+}) {
   const skillFileContents = buildSkillFileContents(endpoint, eventPlan);
   const cursorFileContents = buildCursorRuleContents(endpoint, eventPlan);
   return {
-    briefMarkdown: buildBriefMarkdown(endpoint, eventPlan),
+    briefMarkdown: buildBriefMarkdown(endpoint, eventPlan, measurement),
     tools: {
       "claude-code": toolHandoff({
         endpoint,
         eventPlan,
         fileContents: skillFileContents,
         label: "Claude Code",
+        measurement,
         targetPath: ".claude/skills/saasfunnels-event-discovery/SKILL.md"
       }),
       codex: toolHandoff({
@@ -366,6 +551,7 @@ function getDirectApiAgentHandoff({ endpoint, eventPlan }) {
         eventPlan,
         fileContents: skillFileContents,
         label: "Codex",
+        measurement,
         targetPath: ".agents/skills/saasfunnels-event-discovery/SKILL.md"
       }),
       cursor: toolHandoff({
@@ -373,6 +559,7 @@ function getDirectApiAgentHandoff({ endpoint, eventPlan }) {
         eventPlan,
         fileContents: cursorFileContents,
         label: "Cursor",
+        measurement,
         targetPath: ".cursor/rules/saasfunnels-event-discovery.mdc"
       })
     },
@@ -381,6 +568,19 @@ function getDirectApiAgentHandoff({ endpoint, eventPlan }) {
 }
 
 import { createHash } from "node:crypto";
+
+var uuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
+function parseCancellationComplaintReference(raw) {
+  if (!raw || typeof raw !== "object" || Array.isArray(raw)) return null;
+  const complaint = raw;
+  if (complaint.version !== 1 || typeof complaint.funnel_id !== "string" || !uuid.test(complaint.funnel_id) || !["production", "test"].includes(String(complaint.environment)) || complaint.request_id !== void 0 && (typeof complaint.request_id !== "string" || !uuid.test(complaint.request_id))) return null;
+  return {
+    version: 1,
+    funnel_id: complaint.funnel_id.toLowerCase(),
+    environment: complaint.environment,
+    ...typeof complaint.request_id === "string" ? { request_id: complaint.request_id.toLowerCase() } : {}
+  };
+}
 
 var stripeEventDataTypes = [
   "checkout.session.completed",
@@ -395,6 +595,7 @@ var stripeEventDataTypes = [
 ];
 var stripeEventDataTypeSet = new Set(stripeEventDataTypes);
 
+var EVENT_CONTRACT_SCHEMA_VERSION = "2026-06-20";
 var MAX_EVENT_NAME_LENGTH = 128;
 var MAX_FUTURE_EVENT_MS = 24 * 60 * 60 * 1e3;
 var semanticEventTypes = [
@@ -590,6 +791,7 @@ var emailPattern = /[A-Z0-9._%+-]+@[A-Z0-9.-]+\.[A-Z]{2,}/gi;
 var emailTestPattern = /[A-Z0-9._%+-]+@[A-Z0-9.-]+\.[A-Z]{2,}/i;
 var tokenLikePattern = /\b((?:sk|pk|rk|whsec|xox[baprs]|gh[pousr])_[A-Za-z0-9_=-]{12,}|[A-Za-z0-9_-]{32,})\b/g;
 var eventNameTokenPattern = /\b((?:sk|pk|rk|whsec|xox[baprs]|gh[pousr])_[A-Za-z0-9_=-]{12,}|[A-Za-z0-9_-]{48,})\b/i;
+var funnelReference = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
 var isoTimestampPattern = /^\d{4}-\d{2}-\d{2}T/;
 var semanticEventTypeSet = new Set(semanticEventTypes);
 var eventKindSet = new Set(eventKinds);
@@ -825,13 +1027,13 @@ function redactPayload(value, depth = 0, options = {}) {
   if (Array.isArray(value))
     return value.slice(0, 50).map((item) => redactPayload(item, depth + 1, options));
   if (!value || typeof value !== "object") return void 0;
-  const redacted = {};
+  const redacted2 = {};
   for (const [key2, nestedValue] of Object.entries(
     value
   )) {
-    redacted[key2] = isSensitiveKey(key2, options) ? "[redacted]" : isRawNavigationKey(key2) ? sanitizeUrl(nestedValue) : preservesIdentifierValue(key2, options) ? nestedValue : redactPayload(nestedValue, depth + 1, options);
+    redacted2[key2] = isSensitiveKey(key2, options) ? "[redacted]" : isRawNavigationKey(key2) ? sanitizeUrl(nestedValue) : preservesIdentifierValue(key2, options) ? nestedValue : redactPayload(nestedValue, depth + 1, options);
   }
-  return redacted;
+  return redacted2;
 }
 function sanitizeUrl(value) {
   const raw = stringValue(value);
@@ -865,10 +1067,20 @@ function inferSemanticType(eventName) {
   const normalized = eventName.toLowerCase();
   const featureSemanticType = featureFunnelSemanticTypes.get(normalized);
   if (featureSemanticType) return featureSemanticType;
-  return semanticHints.find(
+  const hinted = semanticHints.find(
     ([, hints]) => hints.some((hint) => normalized.includes(hint))
   )?.[0];
+  return hinted && attemptPattern.test(normalized) && successTypes.has(hinted) ? void 0 : hinted;
 }
+var attemptPattern = /_attempted$/;
+var successTypes = /* @__PURE__ */ new Set([
+  "activation",
+  "integration_connected",
+  "login",
+  "team_expansion",
+  "topup",
+  "usage"
+]);
 function inferEventKind(eventName, source, semanticType2) {
   if (source === "stripe") return "billing_event";
   if (semanticType2 === "login") return "login";
@@ -876,11 +1088,13 @@ function inferEventKind(eventName, source, semanticType2) {
   if (semanticType2 === "checkout" || semanticType2 === "topup" || semanticType2 === "billing_lifecycle")
     return "billing_event";
   const normalized = eventName.toLowerCase();
+  if (!semanticType2 && attemptPattern.test(normalized)) return "product_action";
   return eventKindHints.find(
     ([, hints]) => hints.some((hint) => normalized.includes(hint))
   )?.[0] ?? (semanticType2 ? "product_action" : "unknown");
 }
 function isRevenueRelevantEvent(event) {
+  if (event.event_name === "cancellation_complaint") return true;
   if (event.event_name === "app_page_viewed" || event.event_name === "auth_page_viewed")
     return false;
   if (event.source === "web_sdk" && event.event_kind === "page_view" && !event.semantic_type)
@@ -978,6 +1192,15 @@ function normalizeEventPayload(body, source) {
     0,
     { preserveIdentifierValues: source === "stripe" }
   );
+  const { funnel_journey_id: journeyId, funnel_version_id: versionId } = properties;
+  if (source === "direct" && typeof journeyId === "string" && funnelReference.test(journeyId) && typeof versionId === "string" && funnelReference.test(versionId)) {
+    sanitizedProperties.funnel_journey_id = journeyId.toLowerCase();
+    sanitizedProperties.funnel_version_id = versionId.toLowerCase();
+  }
+  if (eventName === "cancellation_complaint") {
+    const reference = parseCancellationComplaintReference(properties.cancellation_complaint);
+    if (reference) sanitizedProperties.cancellation_complaint = reference;
+  }
   const eventWithoutKey = {
     account_id: accountId,
     anonymous_id: stringValue(body.anonymousId) ?? stringValue(properties.anonymous_id) ?? stringValue(properties.anonymousId),
@@ -1094,7 +1317,13 @@ var inboundSourceContracts = {
       "team_member_invited",
       "event_mapping_suggestion_accepted",
       "downgrade_page_viewed",
-      "cancel_started"
+      "cancel_started",
+      "feature_access_denied",
+      "feature_limit_warning",
+      "feature_limit_reached",
+      "feature_trial_started",
+      "feature_trial_ended",
+      "feature_access_adopted"
     ],
     requiredFields: [
       "event",
@@ -1107,18 +1336,14 @@ var inboundSourceContracts = {
     samplePayload: {
       event: "onboarding_completed",
       properties: {
-        account_created_at: "2026-06-01T12:00:00.000Z",
         active_user_count: 6,
         app_area: "onboarding",
         distinct_id: "user_456",
         is_in_trial: true,
         plan: "starter",
         seat_count: 10,
-        trial_ends_at: "2026-06-28T12:00:00.000Z",
         workspace_id: "acct_or_workspace_123"
-      },
-      timestamp: "2026-06-20T15:00:00.000Z",
-      uuid: "ph_evt_001"
+      }
     },
     scope: "posthog:write",
     setupSteps: [
@@ -1129,7 +1354,7 @@ var inboundSourceContracts = {
       "Forward only custom revenue/product events with account identity fields from the Data Pipeline destination.",
       "Forward bounded account facts when available: account_created_at, plan, subscription_status, is_in_trial, trial_ends_at, user_count, active_user_count, and seat_count.",
       "For SaaSFunnels app events, keep properties.workspace_id in the forwarded payload; SaaSFunnels uses it as the customer/account identity.",
-      "Exclude PostHog SDK/system events whose names begin with $ before they reach SaaSFunnels."
+      "Allow $groupidentify for bounded account facts and $identify/$set for person profiles; filter other $ SDK/system events. These updates do not create product activity or verify a conversion."
     ],
     testPlan: "Send a custom PostHog product event and confirm SaaSFunnels shows a recent normalized PostHog event. PostHog's destination test button sends $pageview, which appears only as a diagnostic."
   },
@@ -1141,30 +1366,24 @@ var inboundSourceContracts = {
     eventSource: "segment",
     key: "segment",
     name: "Segment",
-    recommendedAllowlist: ["Product Used", "Account Activated", "Limit Hit", "Upgrade Clicked", "Checkout Started", "Subscription Updated", "Team Invited"],
+    recommendedAllowlist: ["Product Used", "Account Activated", "Limit Hit", "Upgrade Clicked", "Checkout Started", "Subscription Updated", "Team Invited", "feature_access_denied", "feature_limit_warning", "feature_limit_reached", "feature_trial_started", "feature_trial_ended", "feature_access_adopted"],
     requiredFields: [
       "messageId",
       "event or type",
-      "userId",
-      "groupId",
+      "userId for the known person; groupId or equivalent account identity for account events",
       "timestamp or sentAt",
-      "properties",
+      "properties on track; traits on facts-only group updates",
       "recommended account facts: account_created_at, plan, is_in_trial, trial_ends_at, user_count, active_user_count, seat_count"
     ],
     samplePayload: {
       event: "Upgrade Clicked",
       groupId: "acct_123",
-      messageId: "seg_evt_001",
       properties: {
-        account_created_at: "2026-06-01T12:00:00.000Z",
         active_user_count: 6,
         is_in_trial: true,
         plan: "starter",
-        seat_count: 10,
-        trial_ends_at: "2026-06-28T12:00:00.000Z",
-        value: 1
+        seat_count: 10
       },
-      timestamp: "2026-06-20T15:00:00.000Z",
       type: "track",
       userId: "user_456"
     },
@@ -1175,9 +1394,10 @@ var inboundSourceContracts = {
       "Set the destination URL to the SaaSFunnels Segment endpoint.",
       "Send the key as Authorization: Bearer <key>.",
       "Forward track/group payloads with groupId or equivalent account identity.",
-      "Forward bounded account facts when available: account_created_at, plan, subscription_status, is_in_trial, trial_ends_at, user_count, active_user_count, and seat_count."
+      "Forward bounded account facts when available: account_created_at, plan, subscription_status, is_in_trial, trial_ends_at, user_count, active_user_count, and seat_count.",
+      "Group calls update account facts without activity; identify calls carry person profiles. Use a track event to verify product-event intake. Product telemetry does not verify billing or Funnel outcomes."
     ],
-    testPlan: "Send a Segment track or group test payload and confirm SaaSFunnels shows a recent normalized Segment event."
+    testPlan: "Send a Segment track test payload and confirm a recent normalized Segment event. A group payload updates account facts without creating activity or verifying a conversion."
   }
 };
 var inboundSourceProviderKeys = Object.keys(inboundSourceContracts);
@@ -1629,7 +1849,7 @@ function getDeveloperToolSourceContract(source) {
   if (source === "direct") {
     return {
       auth_summary: "Authorization: Bearer <SAASFUNNELS_INGEST_KEY>; workspace is resolved server-side from the scoped key.",
-      docs_url: "/docs/integrations-and-sources/direct-api-installation",
+      docs_url: "/docs/developers/server-events-api",
       endpoint: "/api/events/ingest",
       key: "direct",
       name: "Direct API",
@@ -1674,9 +1894,10 @@ function getDeveloperToolSourceContract(source) {
 }
 function getDeveloperToolAgentHandoffArtifacts({
   endpoint,
-  eventPlan
+  eventPlan,
+  measurement
 }) {
-  const handoff = getDirectApiAgentHandoff({ endpoint, eventPlan });
+  const handoff = getDirectApiAgentHandoff({ endpoint, eventPlan, measurement });
   return {
     "claude-code": {
       file_contents: handoff.tools["claude-code"].fileContents,
@@ -1715,11 +1936,301 @@ function getDeveloperToolAgentHandoffArtifacts({
     }
   };
 }
-
-import { z as z2 } from "zod";
+function eventSourceForDeveloperTool(source) {
+  return source;
+}
 
 import { z } from "zod";
-var FUNNEL_FEATURE_CATALOG_SCHEMA_VERSION = 2;
+var MEASUREMENT_COVERAGE_VERSION = "coverage-2026-12-24.1";
+var measurementSteps = ["attempted", "blocked", "failed", "recovered", "completed", "billing"];
+var measurementStates = [
+  /** Received in the window. */
+  "observed",
+  /** Received before, but not in the window. That can be low use. */
+  "stale",
+  /** SaaSFunnels has a mapping, but has never received it. */
+  "mapped",
+  /** Found in the app's code or named by the founder, never received. */
+  "declared",
+  /** Nothing records it. */
+  "missing",
+  /** It couldn't be checked. Never read as missing. */
+  "unknown",
+  /** This step can't happen for this action. */
+  "inapplicable"
+];
+var eventOrigins = ["server", "browser", "billing", "integration", "unknown"];
+var measurementMissingCodes = [
+  "not_sent",
+  "never_received",
+  "not_recent",
+  "browser_only",
+  "consent_limited",
+  "origin_unknown",
+  "not_tied_to_action",
+  "attempt_not_linked",
+  "mapping_unconfirmed",
+  "source_disconnected",
+  "billing_not_connected",
+  "gate_not_confirmed",
+  "not_readable",
+  "sample_incomplete"
+];
+var iso = z.string().datetime({ offset: true });
+var line = (max) => z.string().trim().min(1).max(max);
+var count = z.number().int().nonnegative();
+var actionKeySchema = z.string().max(80).regex(/^[a-z][a-z0-9]*(?:[._][a-z0-9]+)*$/, "Use a stable lowercase action such as report.export");
+var eventKey = line(160);
+var measurementGoalSchema = z.object({
+  /** The stable name the app uses for this action, such as report.export. */
+  action: actionKeySchema,
+  label: line(160).optional(),
+  /** The Catalog feature behind it, when there is one. */
+  feature_key: line(120).optional(),
+  /** Events the caller already knows about. Names and a path only. */
+  events: z.array(
+    z.object({
+      step: z.enum(measurementSteps),
+      key: eventKey,
+      origin: z.enum(["code", "founder"]).default("code"),
+      sent_from: z.enum(["server", "browser"]).optional(),
+      location: line(200).optional()
+    }).strict()
+  ).max(12).default([]),
+  /** Steps that can't happen for this action, and why. */
+  not_applicable: z.array(z.object({ step: z.enum(measurementSteps), reason: line(240) }).strict()).max(5).default([]),
+  /** True when the caller's code shows a plan or limit that can stop it. */
+  gated: z.boolean().optional()
+}).strict().refine((goal) => !goal.not_applicable.some((item) => goal.events.some((event) => event.step === item.step)), {
+  message: "A step can't be named as not applicable and also have an event",
+  path: ["not_applicable"]
+});
+var measurementCoverageInputSchema = z.object({ goal: measurementGoalSchema, funnel_id: z.uuid().optional() }).strict();
+var coverageEventSchema = z.object({
+  key: eventKey,
+  state: z.enum(["observed", "stale", "mapped", "declared", "unknown"]),
+  sentFrom: z.enum(eventOrigins),
+  source: z.string().max(60).nullable(),
+  /** Received in the window for this action; null when it wasn't read. */
+  seen: count.nullable(),
+  lastReceivedAt: iso.nullable(),
+  mapping: z.enum(["confirmed", "needs_review", "ignored", "none", "unknown"]),
+  location: z.string().max(200).nullable()
+}).strict();
+var missingSchema = z.object({ code: z.enum(measurementMissingCodes), detail: line(400) }).strict();
+var coverageStepSchema = z.object({
+  step: z.enum(measurementSteps),
+  state: z.enum(measurementStates),
+  events: z.array(coverageEventSchema).max(12),
+  /** The exact link to fix next, or null when the step is covered. */
+  missing: missingSchema.nullable(),
+  /** Why the step doesn't apply, or how it was worked out. */
+  note: line(300).nullable()
+}).strict();
+var attemptCountsSchema = z.object({
+  total: count,
+  completed: count,
+  failed: count,
+  blocked: count,
+  recovered: count,
+  unresolved: count,
+  ambiguous: count
+}).strict();
+var measurementLinkageSchema = z.object({
+  state: z.enum(["linked", "partial", "unlinked", "unknown"]),
+  attempts: attemptCountsSchema.nullable(),
+  detail: line(400)
+}).strict();
+var measurementAnswerKeys = [
+  "attempts",
+  "completions",
+  "failure_rate",
+  "recovery",
+  "blocked_demand",
+  "billing_outcome"
+];
+var answerSchema = z.object({
+  key: z.enum(measurementAnswerKeys),
+  /** null when the evidence can't tell either way. */
+  reliable: z.boolean().nullable(),
+  why: line(400)
+}).strict();
+var measurementChangeKinds = [
+  "add_event",
+  "add_properties",
+  "trigger_once",
+  "confirm_mapping",
+  "reconnect_source",
+  "connect_billing"
+];
+var measurementTaskSchema = z.object({
+  /** Stable for the same action and gap, so a retry doesn't open a second task. */
+  key: line(200),
+  action: actionKeySchema,
+  label: line(200),
+  reason: line(500),
+  changes: z.array(
+    z.object({
+      kind: z.enum(measurementChangeKinds),
+      step: z.enum(measurementSteps).nullable(),
+      eventName: eventKey.nullable(),
+      sentFrom: z.enum(eventOrigins).nullable(),
+      semanticType: z.string().max(60).nullable(),
+      /** Send it as event_kind. Without a type or a kind, an event is
+          accepted but not kept. */
+      eventKind: z.enum(["product_action", "friction_event"]).nullable(),
+      trigger: line(400),
+      properties: z.array(line(60)).max(8),
+      /** How to build event_id so a resend isn't counted twice. */
+      eventId: z.string().max(160).nullable(),
+      location: z.string().max(200).nullable()
+    }).strict()
+  ).min(1).max(4),
+  /** Events that already arrive. Keep them; don't send a second copy. */
+  keep: z.array(eventKey).max(12),
+  verify: line(400),
+  requiresApproval: z.literal(true)
+}).strict();
+var outcomeEvidenceSchema = z.object({
+  eventKey,
+  state: z.enum(["observed", "stale", "declared", "unknown"]),
+  sentFrom: z.enum(eventOrigins),
+  seen: count.nullable(),
+  lastReceivedAt: iso.nullable(),
+  missing: missingSchema.nullable()
+}).strict();
+var installationSchema = z.object({
+  funnelId: z.uuid(),
+  funnelName: z.string().max(160).nullable(),
+  state: z.enum(["ready", "needs_repair", "unknown"]),
+  draftRevision: count.nullable(),
+  studioUrl: z.string().max(400).nullable(),
+  entry: z.object({ kind: z.string().max(40), eventKey: z.string().max(160).nullable(), placementKey: z.string().max(80).nullable() }).strict().nullable(),
+  routes: z.array(
+    z.object({
+      installationId: z.string().max(160),
+      environment: z.enum(["test", "production"]),
+      routing: z.enum(["automatic", "app_managed"]),
+      displayObserved: z.boolean(),
+      answerObserved: z.boolean()
+    }).strict()
+  ).max(20),
+  /** What this caller can change without a code deploy. */
+  remoteEdits: z.array(line(160)).max(8),
+  repair: z.object({ label: line(200), href: z.string().max(600).nullable() }).strict().nullable(),
+  detail: line(400)
+}).strict();
+var measurementCoverageSchema = z.object({
+  contractVersion: z.literal(MEASUREMENT_COVERAGE_VERSION),
+  kind: z.literal("measurement_coverage"),
+  workspaceId: line(160),
+  generatedAt: iso,
+  goal: z.object({ action: actionKeySchema, label: line(160), featureKey: z.string().max(120).nullable() }).strict(),
+  verdict: z.enum(["measurable", "partly_measurable", "not_measurable", "unknown"]),
+  window: z.object({ from: iso, to: iso, days: z.number().int().positive() }).strict(),
+  steps: z.array(coverageStepSchema).length(measurementSteps.length),
+  linkage: measurementLinkageSchema,
+  answers: z.array(answerSchema).max(measurementAnswerKeys.length),
+  measurementTask: measurementTaskSchema.nullable(),
+  installation: installationSchema.nullable(),
+  limitations: z.array(line(400)).max(8),
+  sources: z.array(
+    z.object({
+      source: z.enum(["received_events", "event_mappings", "integrations", "catalog_features", "installation"]),
+      state: z.enum(["ok", "restricted", "failed", "unavailable", "not_requested"])
+    }).strict()
+  ).max(5),
+  readOnly: z.literal(true)
+}).strict();
+
+var stepSuffixes = [
+  ["attempted", ["attempted", "started", "requested", "clicked"]],
+  ["blocked", ["blocked", "denied", "limit_hit", "limit_reached"]],
+  ["failed", ["failed", "errored", "timed_out"]],
+  ["recovered", ["recovered"]],
+  ["completed", ["completed", "succeeded", "finished"]]
+];
+var normalize = (name) => name.trim().toLowerCase().replace(/[^a-z0-9]+/g, "_").replace(/^_+|_+$/g, "");
+var actionSlug = (action) => normalize(action);
+function pastTense(slug) {
+  if (slug.endsWith("e")) return `${slug}d`;
+  if (/[^aeiou]y$/.test(slug)) return `${slug.slice(0, -1)}ied`;
+  return `${slug}ed`;
+}
+function stepForEventName(name, action) {
+  const key2 = normalize(name);
+  const slug = actionSlug(action);
+  if (key2 === pastTense(slug)) return "completed";
+  for (const [step, suffixes] of stepSuffixes) {
+    if (suffixes.some((suffix) => key2 === `${slug}_${suffix}`)) return step;
+  }
+  return null;
+}
+var redacted = (value) => Boolean(value && /^\[redacted[^\]]*\]/.test(value.trim()));
+function countAttempts(rows) {
+  const parents = /* @__PURE__ */ new Map();
+  const id = (account, attempt) => JSON.stringify([account, attempt]);
+  for (const row of rows) {
+    if (row.retryOf && !redacted(row.retryOf) && row.retryOf !== row.attemptId) parents.set(id(row.account, row.attemptId), id(row.account, row.retryOf));
+  }
+  const root = (key2) => {
+    const visited = /* @__PURE__ */ new Set();
+    let current = key2;
+    while (parents.has(current) && !visited.has(current)) {
+      visited.add(current);
+      current = parents.get(current);
+    }
+    return current;
+  };
+  const accountsByAttempt = /* @__PURE__ */ new Map();
+  const groups = /* @__PURE__ */ new Map();
+  for (const row of rows) {
+    accountsByAttempt.set(row.attemptId, (accountsByAttempt.get(row.attemptId) ?? /* @__PURE__ */ new Set()).add(row.account));
+    const key2 = root(id(row.account, row.attemptId));
+    groups.set(key2, [...groups.get(key2) ?? [], row]);
+  }
+  const counts = { ambiguous: 0, blocked: 0, completed: 0, failed: 0, recovered: 0, total: groups.size, unresolved: 0 };
+  for (const group of groups.values()) {
+    if (group.some((row) => accountsByAttempt.get(row.attemptId).size > 1)) {
+      counts.ambiguous += 1;
+      continue;
+    }
+    const at = (step) => group.filter((row) => row.step === step).map((row) => row.occurredAt).sort();
+    const finished = at("completed").at(-1);
+    const firstFailure = at("failed")[0];
+    if (finished) {
+      counts.completed += 1;
+      if (at("recovered").length || firstFailure && firstFailure <= finished) counts.recovered += 1;
+    } else if (firstFailure) counts.failed += 1;
+    else if (at("blocked").length) counts.blocked += 1;
+    else counts.unresolved += 1;
+  }
+  return counts;
+}
+
+import { z as z4 } from "zod";
+
+import { z as z3 } from "zod";
+
+import { z as z2 } from "zod";
+var funnelFeatureValueSchema = z2.discriminatedUnion("kind", [
+  z2.object({ allowed: z2.boolean(), kind: z2.literal("boolean") }).strict(),
+  z2.object({
+    kind: z2.literal("limit"),
+    limit: z2.number().min(0).nullable(),
+    unlimited: z2.boolean()
+  }).strict().superRefine((value, context) => {
+    if (value.unlimited !== (value.limit === null)) {
+      context.addIssue({
+        code: "custom",
+        message: "Unlimited feature limits use a null numeric limit.",
+        path: ["limit"]
+      });
+    }
+  })
+]);
+
+var FUNNEL_FEATURE_CATALOG_SCHEMA_VERSION = 3;
 var funnelFeatureEnvironments = ["test", "production"];
 var funnelFeatureAccessModels = ["boolean", "limit"];
 var funnelFeatureKinds = ["capability", "quota"];
@@ -1729,9 +2240,17 @@ var funnelFeatureQuotaPeriods = [
   "calendar_month",
   "lifetime"
 ];
-var funnelFeatureQuotaAggregations = ["current", "sum", "maximum"];
+var funnelFeatureQuotaAggregations = [
+  "current",
+  "sum",
+  "maximum"
+];
 var funnelFeatureUsageSources = ["customer_reported"];
-var funnelFeatureCatalogStates = ["draft", "published", "retired"];
+var funnelFeatureCatalogStates = [
+  "draft",
+  "published",
+  "retired"
+];
 var funnelFeatureLifecycleStates = ["active", "archived"];
 var funnelFeatureEvidenceSources = [
   "manual",
@@ -1744,16 +2263,16 @@ var funnelFeatureEvidenceSources = [
 var funnelFeatureEntitlementSources = [
   "temporary_grant",
   "price_override",
-  "plan_default",
+  "product_default",
   "default_deny"
 ];
 var funnelFeatureEntitlementReasonCodes = [
   "ALLOWED_TEMPORARY_GRANT",
   "DENIED_TEMPORARY_GRANT",
   "ALLOWED_PRICE_OVERRIDE",
-  "ALLOWED_PLAN_DEFAULT",
+  "ALLOWED_PRODUCT_DEFAULT",
   "DENIED_PRICE_OVERRIDE",
-  "DENIED_PLAN_DEFAULT",
+  "DENIED_PRODUCT_DEFAULT",
   "DENIED_DEFAULT",
   "ACCOUNT_UNVERIFIED",
   "SUBSCRIPTION_MISSING",
@@ -1761,7 +2280,6 @@ var funnelFeatureEntitlementReasonCodes = [
   "SUBSCRIPTION_INELIGIBLE",
   "SUBSCRIPTION_AMBIGUOUS",
   "SUBSCRIPTION_STALE",
-  "PLAN_MAPPING_MISSING",
   "PRICE_MAPPING_MISSING",
   "FEATURE_NOT_FOUND",
   "USAGE_MISSING",
@@ -1787,53 +2305,37 @@ var funnelFeatureBindingStates = [
   "stale",
   "removed"
 ];
-var boundedKey = z.string().min(1).max(80).regex(/^[a-z][a-z0-9_.-]*$/);
-var fingerprint = z.string().regex(/^[0-9a-f]{64}$/);
-var timestamp = z.string().datetime({ offset: true });
-var uuid = z.string().uuid();
-var exactReference = (kind) => z.object({
+var boundedKey = z3.string().min(1).max(80).regex(/^[a-z][a-z0-9_.-]*$/);
+var fingerprint = z3.string().regex(/^[0-9a-f]{64}$/);
+var timestamp = z3.string().datetime({ offset: true });
+var uuid2 = z3.string().uuid();
+var exactReference = (kind) => z3.object({
   entityKey: boundedKey,
-  entityKind: z.literal(kind),
-  version: z.number().int().min(1)
+  entityKind: z3.literal(kind),
+  version: z3.number().int().min(1)
 }).strict();
-var funnelFeatureValueSchema = z.discriminatedUnion("kind", [
-  z.object({ allowed: z.boolean(), kind: z.literal("boolean") }).strict(),
-  z.object({
-    kind: z.literal("limit"),
-    limit: z.number().min(0).nullable(),
-    unlimited: z.boolean()
-  }).strict().superRefine((value, context) => {
-    if (value.unlimited !== (value.limit === null)) {
-      context.addIssue({
-        code: "custom",
-        message: "Unlimited feature limits use a null numeric limit.",
-        path: ["limit"]
-      });
-    }
-  })
-]);
-var funnelFeatureEvidenceSchema = z.object({
-  confidenceBasisPoints: z.number().int().min(0).max(1e4),
+var funnelFeatureEvidenceSchema = z3.object({
+  confidenceBasisPoints: z3.number().int().min(0).max(1e4),
   fingerprint,
-  label: z.string().min(1).max(240),
+  label: z3.string().min(1).max(240),
   observedAt: timestamp,
-  source: z.enum(funnelFeatureEvidenceSources)
+  source: z3.enum(funnelFeatureEvidenceSources)
 }).strict();
-var funnelFeatureQuotaSchema = z.object({
-  aggregation: z.enum(funnelFeatureQuotaAggregations),
-  period: z.enum(funnelFeatureQuotaPeriods),
-  unit: z.string().min(1).max(80),
-  usageSource: z.enum(funnelFeatureUsageSources)
+var funnelFeatureQuotaSchema = z3.object({
+  aggregation: z3.enum(funnelFeatureQuotaAggregations),
+  period: z3.enum(funnelFeatureQuotaPeriods),
+  unit: z3.string().min(1).max(80),
+  usageSource: z3.enum(funnelFeatureUsageSources)
 }).strict();
-var funnelFeatureDefinitionSchema = z.object({
-  accessModel: z.enum(funnelFeatureAccessModels),
-  aliases: z.array(boundedKey).max(50),
-  description: z.string().max(4e3),
-  evidence: z.array(funnelFeatureEvidenceSchema).max(16),
+var funnelFeatureDefinitionSchema = z3.object({
+  accessModel: z3.enum(funnelFeatureAccessModels),
+  aliases: z3.array(boundedKey).max(50),
+  description: z3.string().max(4e3),
+  evidence: z3.array(funnelFeatureEvidenceSchema).max(16),
   featureKey: boundedKey,
-  featureKind: z.enum(funnelFeatureKinds),
-  lifecycleState: z.enum(funnelFeatureLifecycleStates),
-  name: z.string().min(1).max(240),
+  featureKind: z3.enum(funnelFeatureKinds),
+  lifecycleState: z3.enum(funnelFeatureLifecycleStates),
+  name: z3.string().min(1).max(240),
   quota: funnelFeatureQuotaSchema.nullable()
 }).strict().superRefine((feature, context) => {
   if (feature.featureKind === "quota" !== (feature.accessModel === "limit" && feature.quota !== null) || feature.featureKind === "capability" && (feature.accessModel !== "boolean" || feature.quota !== null)) {
@@ -1858,34 +2360,34 @@ var funnelFeatureDefinitionSchema = z.object({
     });
   }
 });
-var funnelPlanFeatureRuleSchema = z.object({
+var funnelProductFeatureRuleSchema = z3.object({
   featureKey: boundedKey,
-  planRef: exactReference("plan"),
+  productRef: exactReference("product"),
   value: funnelFeatureValueSchema
 }).strict();
-var funnelPriceFeatureOverrideSchema = z.object({
+var funnelPriceFeatureOverrideSchema = z3.object({
   featureKey: boundedKey,
-  planRef: exactReference("plan"),
+  productRef: exactReference("product"),
   priceRef: exactReference("price"),
   value: funnelFeatureValueSchema
 }).strict();
-var funnelFeatureCatalogVersionSchema = z.object({
+var funnelFeatureCatalogVersionSchema = z3.object({
   catalogFingerprint: fingerprint,
   createdAt: timestamp,
-  createdBy: z.string().min(1).max(160),
-  definitions: z.array(funnelFeatureDefinitionSchema).max(5e3),
-  environment: z.enum(funnelFeatureEnvironments),
-  integrationId: uuid,
-  planRules: z.array(funnelPlanFeatureRuleSchema).max(5e4),
-  priceOverrides: z.array(funnelPriceFeatureOverrideSchema).max(5e4),
+  createdBy: z3.string().min(1).max(160),
+  definitions: z3.array(funnelFeatureDefinitionSchema).max(5e3),
+  environment: z3.enum(funnelFeatureEnvironments),
+  integrationId: uuid2,
+  productRules: z3.array(funnelProductFeatureRuleSchema).max(5e4),
+  priceOverrides: z3.array(funnelPriceFeatureOverrideSchema).max(5e4),
   publishedAt: timestamp.nullable(),
-  publishedBy: z.string().min(1).max(160).nullable(),
+  publishedBy: z3.string().min(1).max(160).nullable(),
   retiredAt: timestamp.nullable(),
-  retiredBy: z.string().min(1).max(160).nullable(),
-  schemaVersion: z.literal(FUNNEL_FEATURE_CATALOG_SCHEMA_VERSION),
-  state: z.enum(funnelFeatureCatalogStates),
-  version: z.number().int().min(1),
-  workspaceId: uuid
+  retiredBy: z3.string().min(1).max(160).nullable(),
+  schemaVersion: z3.literal(FUNNEL_FEATURE_CATALOG_SCHEMA_VERSION),
+  state: z3.enum(funnelFeatureCatalogStates),
+  version: z3.number().int().min(1),
+  workspaceId: uuid2
 }).strict().superRefine((catalog, context) => {
   const published = catalog.state === "published" || catalog.state === "retired";
   if (published !== Boolean(catalog.publishedAt && catalog.publishedBy)) {
@@ -1903,7 +2405,10 @@ var funnelFeatureCatalogVersionSchema = z.object({
     });
   }
   const definitionByKey = new Map(
-    catalog.definitions.map((definition) => [definition.featureKey, definition])
+    catalog.definitions.map((definition) => [
+      definition.featureKey,
+      definition
+    ])
   );
   if (definitionByKey.size !== catalog.definitions.length) {
     context.addIssue({
@@ -1923,40 +2428,40 @@ var funnelFeatureCatalogVersionSchema = z.object({
       path: ["definitions"]
     });
   }
-  const planRuleKeys = /* @__PURE__ */ new Set();
-  catalog.planRules.forEach((rule, index) => {
+  const productRuleKeys = /* @__PURE__ */ new Set();
+  catalog.productRules.forEach((rule, index) => {
     const definition = definitionByKey.get(rule.featureKey);
     if (!definition) {
       context.addIssue({
         code: "custom",
-        message: `Plan rule feature "${rule.featureKey}" is missing.`,
-        path: ["planRules", index, "featureKey"]
+        message: `Product rule feature "${rule.featureKey}" is missing.`,
+        path: ["productRules", index, "featureKey"]
       });
     } else {
       if (definition.lifecycleState !== "active") {
         context.addIssue({
           code: "custom",
-          message: "Archived features cannot be assigned to a plan.",
-          path: ["planRules", index, "featureKey"]
+          message: "Archived features cannot be assigned to a Product.",
+          path: ["productRules", index, "featureKey"]
         });
       }
       if (definition.accessModel !== rule.value.kind) {
         context.addIssue({
           code: "custom",
-          message: "Plan rule values must match the feature access model.",
-          path: ["planRules", index, "value"]
+          message: "Product access must match the Feature access type.",
+          path: ["productRules", index, "value"]
         });
       }
     }
-    const ruleKey = `${rule.planRef.entityKey}:${rule.planRef.version}:${rule.featureKey}`;
-    if (planRuleKeys.has(ruleKey)) {
+    const ruleKey = `${rule.productRef.entityKey}:${rule.productRef.version}:${rule.featureKey}`;
+    if (productRuleKeys.has(ruleKey)) {
       context.addIssue({
         code: "custom",
-        message: "A plan can declare only one default for a feature.",
-        path: ["planRules", index]
+        message: "A Product can declare only one default for a Feature.",
+        path: ["productRules", index]
       });
     }
-    planRuleKeys.add(ruleKey);
+    productRuleKeys.add(ruleKey);
   });
   const priceOverrideKeys = /* @__PURE__ */ new Set();
   catalog.priceOverrides.forEach((override, index) => {
@@ -1974,12 +2479,12 @@ var funnelFeatureCatalogVersionSchema = z.object({
         path: ["priceOverrides", index, "value"]
       });
     }
-    const planRuleKey = `${override.planRef.entityKey}:${override.planRef.version}:${override.featureKey}`;
-    if (!planRuleKeys.has(planRuleKey)) {
+    const productRuleKey = `${override.productRef.entityKey}:${override.productRef.version}:${override.featureKey}`;
+    if (!productRuleKeys.has(productRuleKey)) {
       context.addIssue({
         code: "custom",
-        message: "A price override requires an existing plan default for the same feature.",
-        path: ["priceOverrides", index, "planRef"]
+        message: "A Price override requires an existing Product default for the same Feature.",
+        path: ["priceOverrides", index, "productRef"]
       });
     }
     const overrideKey = `${override.priceRef.entityKey}:${override.priceRef.version}:${override.featureKey}`;
@@ -1993,19 +2498,23 @@ var funnelFeatureCatalogVersionSchema = z.object({
     priceOverrideKeys.add(overrideKey);
   });
 });
-var funnelFeatureUsageSnapshotSchema = z.object({
-  accountId: uuid,
-  environment: z.enum(funnelFeatureEnvironments),
+var funnelFeatureUsageSnapshotSchema = z3.object({
+  accountId: uuid2,
+  environment: z3.enum(funnelFeatureEnvironments),
   featureKey: boundedKey,
-  idempotencyKey: z.string().min(8).max(160),
+  idempotencyKey: z3.string().min(8).max(160),
   observedAt: timestamp,
   periodEnd: timestamp,
   periodStart: timestamp,
-  value: z.number().min(0),
-  workspaceId: uuid
+  value: z3.number().min(0),
+  workspaceId: uuid2
 }).strict().superRefine((snapshot, context) => {
   if (Date.parse(snapshot.periodEnd) <= Date.parse(snapshot.periodStart)) {
-    context.addIssue({ code: "custom", message: "Usage periods must end after they start.", path: ["periodEnd"] });
+    context.addIssue({
+      code: "custom",
+      message: "Usage periods must end after they start.",
+      path: ["periodEnd"]
+    });
   }
   if (Date.parse(snapshot.observedAt) < Date.parse(snapshot.periodStart)) {
     context.addIssue({
@@ -2015,25 +2524,29 @@ var funnelFeatureUsageSnapshotSchema = z.object({
     });
   }
 });
-var funnelTemporaryFeatureGrantSchema = z.object({
-  accountId: uuid,
+var funnelTemporaryFeatureGrantSchema = z3.object({
+  accountId: uuid2,
   createdAt: timestamp,
-  createdBy: z.string().min(1).max(160),
-  environment: z.enum(funnelFeatureEnvironments),
+  createdBy: z3.string().min(1).max(160),
+  environment: z3.enum(funnelFeatureEnvironments),
   expiresAt: timestamp,
   featureKey: boundedKey,
-  grantId: uuid,
-  reason: z.string().min(1).max(1e3),
+  grantId: uuid2,
+  reason: z3.string().min(1).max(1e3),
   revokedAt: timestamp.nullable(),
-  revokedBy: z.string().min(1).max(160).nullable(),
-  revocationReason: z.string().min(1).max(1e3).nullable(),
-  source: z.enum(funnelFeatureGrantSources),
+  revokedBy: z3.string().min(1).max(160).nullable(),
+  revocationReason: z3.string().min(1).max(1e3).nullable(),
+  source: z3.enum(funnelFeatureGrantSources),
   startsAt: timestamp,
   value: funnelFeatureValueSchema,
-  workspaceId: uuid
+  workspaceId: uuid2
 }).strict().superRefine((grant, context) => {
   if (Date.parse(grant.expiresAt) <= Date.parse(grant.startsAt)) {
-    context.addIssue({ code: "custom", message: "Temporary grants must expire after they start.", path: ["expiresAt"] });
+    context.addIssue({
+      code: "custom",
+      message: "Temporary grants must expire after they start.",
+      path: ["expiresAt"]
+    });
   }
   if (grant.revokedAt !== null !== Boolean(grant.revokedBy && grant.revocationReason)) {
     context.addIssue({
@@ -2043,28 +2556,32 @@ var funnelTemporaryFeatureGrantSchema = z.object({
     });
   }
 });
-var funnelFeatureDecisionSchema = z.object({
-  accountId: uuid,
-  allowed: z.boolean(),
-  catalogVersion: z.number().int().min(1).nullable(),
-  decisionId: uuid,
-  environment: z.enum(funnelFeatureEnvironments),
+var funnelFeatureDecisionSchema = z3.object({
+  accountId: uuid2,
+  allowed: z3.boolean(),
+  catalogVersion: z3.number().int().min(1).nullable(),
+  decisionId: uuid2,
+  environment: z3.enum(funnelFeatureEnvironments),
   evaluatedAt: timestamp,
   expiresAt: timestamp,
   featureKey: boundedKey,
-  reasonCode: z.enum(funnelFeatureEntitlementReasonCodes),
-  source: z.enum(funnelFeatureEntitlementSources),
-  usage: z.object({
-    current: z.number().min(0),
+  reasonCode: z3.enum(funnelFeatureEntitlementReasonCodes),
+  source: z3.enum(funnelFeatureEntitlementSources),
+  usage: z3.object({
+    current: z3.number().min(0),
     periodEnd: timestamp,
     periodStart: timestamp,
-    remaining: z.number().min(0).nullable()
+    remaining: z3.number().min(0).nullable()
   }).strict().nullable(),
   value: funnelFeatureValueSchema.nullable(),
-  workspaceId: uuid
+  workspaceId: uuid2
 }).strict().superRefine((decision, context) => {
   if (Date.parse(decision.expiresAt) <= Date.parse(decision.evaluatedAt)) {
-    context.addIssue({ code: "custom", message: "Feature decisions must expire after evaluation.", path: ["expiresAt"] });
+    context.addIssue({
+      code: "custom",
+      message: "Feature decisions must expire after evaluation.",
+      path: ["expiresAt"]
+    });
   }
   if (decision.allowed && decision.value === null) {
     context.addIssue({
@@ -2081,56 +2598,70 @@ var funnelFeatureDecisionSchema = z.object({
     });
   }
 });
-var funnelFeatureBindingEvidenceSchema = z.object({
-  bindingKind: z.enum(funnelFeatureBindingKinds),
+var funnelFeatureBindingEvidenceSchema = z3.object({
+  bindingKind: z3.enum(funnelFeatureBindingKinds),
   evidenceFingerprint: fingerprint,
   featureKey: boundedKey,
-  manifestVersion: z.string().min(1).max(80),
+  manifestVersion: z3.string().min(1).max(80),
   observedAt: timestamp,
-  repositoryPath: z.string().min(1).max(1024),
-  repositoryRevision: z.string().min(1).max(160),
-  state: z.enum(funnelFeatureBindingStates),
-  symbol: z.string().min(1).max(240).nullable()
+  repositoryPath: z3.string().min(1).max(1024),
+  repositoryRevision: z3.string().min(1).max(160),
+  state: z3.enum(funnelFeatureBindingStates),
+  symbol: z3.string().min(1).max(240).nullable()
 }).strict();
 
-var key = z2.string().min(1).max(80).regex(/^[a-z][a-z0-9_.-]*$/);
-var fingerprint2 = z2.string().regex(/^[0-9a-f]{64}$/);
-var timestamp2 = z2.string().datetime({ offset: true });
-var featureInstrumentationBindingSchema = z2.object({
+var featureInstrumentationManifestProducers = [
+  "cli",
+  "github_action",
+  "github_app"
+];
+var featureInstrumentationScanRoles = ["series", "candidate"];
+var key = z4.string().min(1).max(80).regex(/^[a-z][a-z0-9_.-]*$/);
+var fingerprint2 = z4.string().regex(/^[0-9a-f]{64}$/);
+var timestamp2 = z4.string().datetime({ offset: true });
+var featureInstrumentationBindingSchema = z4.object({
   bindingIdentityFingerprint: fingerprint2,
-  bindingKind: z2.enum(funnelFeatureBindingKinds),
+  bindingKind: z4.enum(funnelFeatureBindingKinds),
   evidenceFingerprint: fingerprint2,
   featureKey: key,
-  line: z2.number().int().min(1).max(1e7),
-  repositoryPath: z2.string().min(1).max(1024).refine(
+  line: z4.number().int().min(1).max(1e7),
+  repositoryPath: z4.string().min(1).max(1024).refine(
     (value) => !value.startsWith("/") && !value.includes("..") && !/(^|\/)(\.env|secrets?|credentials?|private[-_.]?keys?)(\.|\/|$)/i.test(
       value
     ),
     "Repository paths must be relative and non-sensitive."
   ),
-  symbol: z2.string().min(1).max(240)
+  symbol: z4.string().min(1).max(240)
 }).strict();
-var featureInstrumentationManifestProducers = ["cli", "github_action", "github_app"];
-var featureInstrumentationScanRoles = ["series", "candidate"];
-var featureInstrumentationManifestSchema = z2.object({
-  bindings: z2.array(featureInstrumentationBindingSchema).max(1e4),
-  discoveryRoots: z2.array(
-    z2.string().min(1).max(200).refine(
+var featureInstrumentationManifestSchema = z4.object({
+  bindings: z4.array(featureInstrumentationBindingSchema).max(1e4),
+  discoveryRoots: z4.array(
+    z4.string().min(1).max(200).refine(
       (value) => !value.startsWith("/") && !value.includes(".."),
       "Discovery roots must be relative and contained."
     )
   ).max(50),
-  environment: z2.enum(funnelFeatureEnvironments),
+  environment: z4.enum(funnelFeatureEnvironments),
   manifestFingerprint: fingerprint2,
-  manifestVersion: z2.string().min(1).max(80),
-  producer: z2.enum(featureInstrumentationManifestProducers),
-  repositoryKey: z2.string().min(1).max(200),
-  repositoryRevision: z2.string().min(1).max(160),
-  scanRole: z2.enum(featureInstrumentationScanRoles),
-  schemaVersion: z2.literal(2),
-  sdkVersions: z2.array(z2.string().max(40).regex(/^\d+\.\d+\.\d+$/)).max(10).default([]),
+  manifestVersion: z4.string().min(1).max(80),
+  // Named `producer`, not `source`: the ingest route rejects any payload key
+  // named `source` as a raw-source leak.
+  producer: z4.enum(featureInstrumentationManifestProducers),
+  repositoryKey: z4.string().min(1).max(200),
+  repositoryRevision: z4.string().min(1).max(160),
+  scanRole: z4.enum(featureInstrumentationScanRoles),
+  schemaVersion: z4.literal(2),
+  sdkVersions: z4.array(
+    z4.string().min(1).max(80).regex(/^[0-9A-Za-z.+<>=~^|* -]+$/).refine(
+      (value) => /\d+\.\d+\.\d+/.test(value),
+      "SDK evidence must include a complete semantic version."
+    ).refine(
+      (value) => value === value.trim() && !/\s{2}/.test(value),
+      "SDK evidence must use normalized range spacing."
+    )
+  ).max(10).default([]),
   validatedAt: timestamp2,
-  validationState: z2.enum(["valid", "failed"])
+  validationState: z4.enum(["valid", "failed"])
 }).strict().superRefine((manifest, context) => {
   const fingerprints = manifest.bindings.map(
     (binding) => binding.evidenceFingerprint
@@ -2144,18 +2675,28 @@ var featureInstrumentationManifestSchema = z2.object({
   }
 });
 export {
-  featureInstrumentationManifestProducers,
-  featureInstrumentationScanRoles,
   DEVELOPER_TOOLS_CONTRACT_SCHEMA_VERSION,
+  DIRECT_API_AGENT_HANDOFF_VERSION,
+  EVENT_CONTRACT_SCHEMA_VERSION,
+  MEASUREMENT_COVERAGE_VERSION,
+  actionSlug,
+  countAttempts,
   developerToolEventSources,
   eventKinds,
   eventSentimentSources,
   eventSentiments,
+  eventSourceForDeveloperTool,
+  exampleExportEvents,
+  featureInstrumentationManifestProducers,
   featureInstrumentationManifestSchema,
+  featureInstrumentationScanRoles,
   getDeveloperToolAgentHandoffArtifacts,
   getDeveloperToolSourceContract,
+  measurementGoalSchema,
+  measurementSteps,
+  measurementTaskMarkdown,
   semanticEventTypes,
   signalFamilyContracts,
+  stepForEventName,
   validateDeveloperToolEventPayload
 };
-

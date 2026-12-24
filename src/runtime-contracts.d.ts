@@ -36,9 +36,44 @@ export const signalFamilyContracts: readonly Array<{
 
 export const featureInstrumentationManifestSchema: import("zod").ZodTypeAny;
 
+export const measurementSteps: readonly MeasurementStep[];
+export type MeasurementStep = "attempted" | "blocked" | "failed" | "recovered" | "completed" | "billing";
+export const measurementGoalSchema: import("zod").ZodTypeAny;
+export const MEASUREMENT_COVERAGE_VERSION: string;
+
+export type AttemptCounts = {
+  ambiguous: number;
+  blocked: number;
+  completed: number;
+  failed: number;
+  recovered: number;
+  total: number;
+  unresolved: number;
+};
+/** Groups events into attempts the way SaaSFunnels does. */
+export function countAttempts(rows: Array<{
+  account: string | null;
+  attemptId: string | null;
+  occurredAt: string;
+  retryOf: string | null;
+  step: MeasurementStep;
+}>): AttemptCounts;
+export function stepForEventName(name: string, action: string): MeasurementStep | null;
+export function actionSlug(action: string): string;
+export function exampleExportEvents(attemptId?: string): Array<Record<string, unknown>>;
+
+export type HandoffMeasurement = {
+  action: string;
+  label: string;
+  task: Record<string, unknown> | null;
+  verdict: "measurable" | "partly_measurable" | "not_measurable" | "unknown";
+};
+export function measurementTaskMarkdown(input: HandoffMeasurement): string;
+
 export function getDeveloperToolAgentHandoffArtifacts(input: {
   endpoint: string;
   eventPlan?: unknown;
+  measurement?: HandoffMeasurement | null;
 }): Record<
   "claude-code" | "codex" | "cursor" | "markdown",
   {
