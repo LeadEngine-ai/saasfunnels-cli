@@ -312,6 +312,7 @@ describe("SaaSFunnels MCP server", () => {
     );
     await callSaaSFunnelsMcpTool("send_route_test", { destination_id: destinationId, funnel_id: funnelId }, options);
     await callSaaSFunnelsMcpTool("set_funnel_alerts", { funnel_id: funnelId, kind: "display_failure", on: true }, options);
+    await callSaaSFunnelsMcpTool("set_funnel_alerts", { funnel_id: funnelId, kind: "funnel_failure", on: false }, options);
     await callSaaSFunnelsMcpTool("create_image_upload", { byte_length: 2048, content_type: "image/png" }, options);
     await callSaaSFunnelsMcpTool("list_failed_lead_deliveries", { funnel_id: funnelId }, options);
     await callSaaSFunnelsMcpTool(
@@ -325,11 +326,12 @@ describe("SaaSFunnels MCP server", () => {
       `POST ${base}/${funnelId}/integrations/answers`,
       `POST ${base}/${funnelId}/integrations/test`,
       `POST ${base}/${funnelId}/integrations/alerts`,
+      `POST ${base}/${funnelId}/integrations/alerts`,
       `POST ${base}/images/uploads`,
       `GET ${base}/${funnelId}/integrations/deliveries`,
       `POST ${base}/${funnelId}/integrations/deliveries`,
     ]);
-    expect(calls[6]!.body).toEqual({ delivery_id: destinationId, expected_replay_count: 0, lead_id: funnelId });
+    expect(calls[7]!.body).toEqual({ delivery_id: destinationId, expected_replay_count: 0, lead_id: funnelId });
     expect(calls[0]!.body).toEqual({
       expected_revision: 2,
       kind: "leads",
@@ -338,7 +340,8 @@ describe("SaaSFunnels MCP server", () => {
     expect(calls[1]!.body).toEqual({ destination_id: destinationId, enabled: true, expected_revision: null });
     expect(calls[2]!.body).toEqual({ destination_id: destinationId });
     expect(calls[3]!.body).toEqual({ kind: "display_failure", on: true });
-    expect(calls[4]!.body).toEqual({ byte_length: 2048, content_type: "image/png" });
+    expect(calls[4]!.body).toEqual({ kind: "funnel_failure", on: false });
+    expect(calls[5]!.body).toEqual({ byte_length: 2048, content_type: "image/png" });
   });
 
   it("sends Offer, Payment and brand kit changes to their routes (LEA-2282, LEA-2280)", async () => {
