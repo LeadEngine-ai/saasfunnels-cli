@@ -178,6 +178,8 @@ export type FunnelCheckoutState = Readonly<{
 }>;
 
 export type FunnelCheckout = {
+  /** For any amount here, such as formatMoney(terms.totalMinor, terms.currency). */
+  formatMoney(amountMinor: number, currency: string, locale?: string): string;
   getSnapshot(): FunnelCheckoutState;
   subscribe(listener: () => void): () => void;
   selectBump(selected: boolean): void;
@@ -202,16 +204,30 @@ const stepBlocks = (step: JsonObject) => (Array.isArray(step.content) ? step.con
 const stepButtons = (step: JsonObject) => (Array.isArray(step.navigation) ? step.navigation.filter(isObject) : []);
 const bindingKey = (value: JsonObject) => (isObject(value.actionRef) ? value.actionRef.bindingKey : undefined);
 
-const routed = (button: JsonObject) => Array.isArray(button.responseRoutes) && button.responseRoutes.length > 0;
+/* A button whose label or next step depends on an answer. */
+const routed = (button: JsonObject) => (Array.isArray(button.responseRoutes) && button.responseRoutes.length > 0) || button.labelsByChoice !== undefined;
+const asks = (step: JsonObject) => stepBlocks(step).some((block) => block.kind === "capture");
 
 /** The one button on this step that runs the payment, as the SDK looks for it. A follow-up can have no other action beside it. */
 function buyButton(step: JsonObject | undefined, payment: JsonObject) {
+  if (step?.purpose !== "offer" || asks(step)) return undefined;
   const runs = (item: JsonObject) => isObject(item.destination) && bindingKey(item.destination) === bindingKey(payment);
-  const buttons = step ? stepButtons(step).filter((item) =>
-    isObject(item.destination) && item.destination.kind === "action" && (payment.oneClick === true || runs(item))) : [];
+  const buttons = stepButtons(step).filter((item) =>
+    isObject(item.destination) && item.destination.kind === "action" && (payment.oneClick === true || runs(item)));
   const [button] = buttons;
   if (!button || buttons.length > 1 || routed(button) || bindingKey(payment) === undefined || !runs(button)) return undefined;
   return button.destination as JsonObject;
+}
+
+/** The step a plain introduction leads to. The page gives that introduction
+    itself, so it can only show things and have one button that never branches. */
+const showsOnly = new Set(["image", "eyebrow", "heading", "text", "metric", "proof", "guarantee", "reassurance"]);
+function introduces(step: JsonObject) {
+  const [next, another] = stepButtons(step);
+  return step.purpose === "education" && next && !another && next.intent === "continue" && !routed(next) &&
+    isObject(next.destination) && next.destination.kind === "step" && !step.showBack && !step.dismissalFollowUp &&
+    !(isObject(step.design) && step.design.page) && stepBlocks(step).every((block) => showsOnly.has(String(block.kind)))
+    ? next.destination.stepKey : undefined;
 }
 
 /* getCheckout sells only from the step the buyer is on, and after the first
@@ -219,8 +235,10 @@ function buyButton(step: JsonObject | undefined, payment: JsonObject) {
    step would leave a buyer who has paid on "checking your payment". */
 function stepReason(definition: JsonObject, steps: JsonObject[], payment: JsonObject) {
   const find = (stepKey: unknown) => steps.find((step) => step.key === stepKey);
-  const first = buyButton(find(definition.entryStepKey), payment);
-  if (!first) return "its first step doesn't have the button that buys";
+  const entry = find(definition.entryStepKey);
+  const first = buyButton(entry && introduces(entry) ? find(introduces(entry)) : entry, payment);
+  if (!first) return "its first step isn't the offer, or a plain introduction that leads straight to it";
+  if (steps.some((step) => stepBlocks(step).includes(payment) && asks(step))) return "the payment step asks a question";
   const unsupported = "a step after the payment isn't a one-click, one-time offer or the receipt";
   const next: unknown[] = [first.onSuccess];
   const seen = new Set<JsonObject>();
@@ -237,7 +255,7 @@ function stepReason(definition: JsonObject, steps: JsonObject[], payment: JsonOb
       .filter((block) => block.kind === "payment" && block.purpose === "pay_once" && block.oneClick === true)
       .map((block) => buyButton(step, block)).find(Boolean);
     const [decline, another] = stepButtons(step).filter((item) => item.intent === "decline_offer");
-    if (!offer || !decline || another || routed(decline)) return unsupported;
+    if (!offer || !isObject(offer.onFailure) || offer.onFailure.kind !== "step" || !decline || another || routed(decline)) return unsupported;
     next.push(offer.onSuccess, decline.destination);
   }
   return undefined;
@@ -260,7 +278,8 @@ function checkoutLines(definition: JsonObject): string[] {
             : stepReason(definition, steps, payment);
   if (reason) return [`// Use the built-in checkout for this Funnel: ${reason}.`, ""];
   return [
-    "/** The checkout, for a page that draws its own layout. */",
+    "/** The checkout, for a page that draws its own layout. Use it only if this site's SaaSFunnels has getCheckout.",
+    "    In Studio, Opens when must be A page, with this page's path. */",
     `export type FunnelCheckoutPlacementKey = ${literal(placement!.data!)};`,
     "",
     checkoutTypes,

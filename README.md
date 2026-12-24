@@ -84,11 +84,13 @@ This reads the draft and never uploads or overwrites the file. Exit 0 means the 
 
 For a one-time purchase inside your own page, such as an assessment, the same command also writes the types for `window.saasfunnels.funnels.getCheckout`. Your page draws the offer, total and buttons. SaaSFunnels takes the payment and Stripe collects the card.
 
-The built-in checkout is the better choice for most pages: it handles declines, retries and the receipt for you. It's also the only choice for several extras, a free order or offers on the receipt. The generated file says so when a Funnel needs it. `--check` doesn't cover this checkout, so test the page after you change the Funnel. Your site's SaaSFunnels code must be a version that has `getCheckout`.
+The built-in checkout is the better choice for most pages: it handles declines, retries and the receipt for you. It's also the only choice for several extras, a free order or offers on the receipt. The generated file says so when a Funnel needs it. `--check` doesn't cover this checkout, so test the page after you change the Funnel.
+
+Check your site first: on your page, `typeof window.saasfunnels.funnels.getCheckout` must be `"function"`. If it isn't, your site can't draw its own checkout yet, so use the built-in one. In Studio, set **Opens when → A page** with the path of the page that draws the checkout, and use the Funnel's placement key there.
 
 The first order is paid whenever `receipt` is set: at `confirmed`, and while a follow-up offer is shown or declined. That doesn't mean the buyer has access, so check that on your own server. While the status is `pending`, use `resume()` to check the same order without charging again. Show `message` in every status, because it says why Pay did nothing.
 
-The Funnel's first step must have the button that buys. After the payment, your page can show only one-click, one-time offers and the receipt.
+The Funnel's first step must be the offer with the button that buys, or a plain introduction that always leads to it, as in the starter. After the payment, your page can show only one-click, one-time offers and the receipt.
 
 ### Find missing measurement for one action
 
