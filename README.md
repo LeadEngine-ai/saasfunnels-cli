@@ -76,6 +76,19 @@ saasfunnels funnels types <funnel_id> --check src/funnel-types.ts --json
 
 This reads the draft and never uploads or overwrites the file. Exit 0 means the recorded bindings match. Copy and targeting can change without changing these bindings. Exit 1 lists the placement, components, fields or actions to review. Exit 2 means the check lacks evidence, including older files without a binding snapshot. Use the app version you shipped to establish a baseline. Generating both files from the new draft cannot establish support. Always confirm the running app in Test.
 
+### Find missing measurement for one action
+
+```bash
+saasfunnels events discover --action report.export --json      # local and read-only
+saasfunnels doctor --coverage --action report.export --json    # compared with your workspace
+```
+
+`events discover` reads JavaScript and TypeScript in the current Git repository. It follows your own tracking functions, PostHog, Segment and direct API calls, and returns the entry, gate, failure and success paths for the action, the events found on each, and at most one suggested change. Dynamic event names, other languages, calls it can't follow and missing server code are returned under `unknown`, never as missing. It sends nothing and changes nothing.
+
+`doctor --coverage` sends only the action, event names, their steps and whether they come from a server or browser. It returns `event_observed`, `code_present`, `mapping_incomplete`, `missing` or `unknown` for each step. Use `--feature <key>` to tie it to a Catalog Feature and `--workspace-id <id>` to stop if the key belongs to another workspace.
+
+Exit 0 means every step is covered, 1 means something needs fixing, and 2 means the check couldn't tell or couldn't run.
+
 ### Check one action and its Test journey
 
 ```bash

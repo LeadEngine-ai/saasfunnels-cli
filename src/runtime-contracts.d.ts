@@ -60,6 +60,16 @@ export function countAttempts(rows: Array<{
 }>): AttemptCounts;
 export function stepForEventName(name: string, action: string): MeasurementStep | null;
 export function actionSlug(action: string): string;
+/** Names several features share. They count only with an action property. */
+export const sharedEventSteps: Record<string, MeasurementStep>;
+export const stepSuffixes: Array<[MeasurementStep, string[]]>;
+export const stepWords: Record<MeasurementStep, {
+  eventKind: "product_action" | "friction_event" | null;
+  properties: string[];
+  semanticType: string | null;
+  suffix: string;
+  trigger: string;
+}>;
 export function exampleExportEvents(attemptId?: string): Array<Record<string, unknown>>;
 
 export type HandoffMeasurement = {

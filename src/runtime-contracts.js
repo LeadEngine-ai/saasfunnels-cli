@@ -73,7 +73,7 @@ Use this for one action a customer takes, such as exporting a report or importin
 ### Before you propose anything
 
 1. Find the server handler for the action, the place that checks the plan or limit, where the result is saved, and every way it can fail.
-2. List what is already sent for it, including PostHog, Segment, Stripe and the Web SDK. When the SaaSFunnels MCP is connected, call \`get_measurement_coverage\` with a stable action name such as \`report.export\` and the event names you found.
+2. List what is already sent for it, including PostHog, Segment, Stripe and the Web SDK. For JavaScript or TypeScript, \`npx --yes saasfunnels@latest events discover --action report.export --json\` (version 0.29 or newer) does this on the computer it runs on and sends nothing. Treat what it calls unknown as unknown, and check those files yourself. When the SaaSFunnels MCP is connected, call \`get_measurement_coverage\` with a stable action name such as \`report.export\` and the event names you found.
 3. Propose only the missing steps. Keep existing names and ids. If every step already arrives, say so and add nothing.
 
 ### The events
@@ -2150,6 +2150,13 @@ var stepSuffixes = [
   ["recovered", ["recovered"]],
   ["completed", ["completed", "succeeded", "finished"]]
 ];
+var sharedEventSteps = {
+  feature_access_denied: "blocked",
+  feature_limit_reached: "blocked",
+  feature_used: "completed",
+  paywall_blocked: "blocked",
+  usage_limit_hit: "blocked"
+};
 var normalize = (name) => name.trim().toLowerCase().replace(/[^a-z0-9]+/g, "_").replace(/^_+|_+$/g, "");
 var actionSlug = (action) => normalize(action);
 function pastTense(slug) {
@@ -2207,6 +2214,38 @@ function countAttempts(rows) {
   }
   return counts;
 }
+var stepWords = {
+  attempted: {
+    eventKind: "product_action",
+    properties: ["action", "attempt_id"],
+    semanticType: null,
+    suffix: "attempted",
+    trigger: "When the server accepts the request, before the work starts."
+  },
+  billing: { eventKind: null, properties: [], semanticType: "billing_lifecycle", suffix: "billed", trigger: "Read from Stripe." },
+  blocked: {
+    eventKind: "friction_event",
+    properties: ["action", "attempt_id", "feature_key", "denial_reason"],
+    semanticType: "limit_friction",
+    suffix: "blocked",
+    trigger: "Where the app's own access check stops the action because of a plan or limit. Leave out role and security refusals."
+  },
+  completed: {
+    eventKind: "product_action",
+    properties: ["action", "attempt_id"],
+    semanticType: "usage",
+    suffix: "succeeded",
+    trigger: "After the result is saved."
+  },
+  failed: {
+    eventKind: "friction_event",
+    properties: ["action", "attempt_id", "reason_code"],
+    semanticType: "support_friction",
+    suffix: "failed",
+    trigger: "Where the work ends in an error or times out. Send a short reason code, never the error text."
+  },
+  recovered: { eventKind: null, properties: ["action", "attempt_id"], semanticType: null, suffix: "recovered", trigger: "Worked out from linked attempts." }
+};
 
 import { z as z4 } from "zod";
 
@@ -2696,7 +2735,10 @@ export {
   measurementSteps,
   measurementTaskMarkdown,
   semanticEventTypes,
+  sharedEventSteps,
   signalFamilyContracts,
   stepForEventName,
+  stepSuffixes,
+  stepWords,
   validateDeveloperToolEventPayload
 };

@@ -64,6 +64,8 @@ import {
 import { checkFunnelBinding, funnelTypesSource } from "./funnel-types.js";
 import { setUpCiCatalogSync } from "./ci-catalog-sync.js";
 import { checkEventSequence, SequenceFileError } from "./event-sequence.js";
+import { actionPattern, discoverMeasurement, type MeasurementScan } from "./measurement-scan.js";
+import { compareMeasurement, coverageRequest, MeasurementCheckError, measurementExitCode } from "./measurement-check.js";
 import { buildTestJourney, readExpectation, TestJourneyError } from "./test-journey.js";
 
 type CliEnv = Record<string, string | undefined>;
@@ -128,7 +130,7 @@ const idValuedKeys = new Set(["funnel_id", "funnel_version_id", "workspace_id"])
 const uuidPattern = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
 
 // Flags that never take a value, so `--json setup` keeps `setup` as a word.
-const booleanFlags = new Set(["json", "help", "version", "no-browser", "no-mcp", "non-interactive", "resume", "send", "dry-run", "yes", "force"]);
+const booleanFlags = new Set(["json", "help", "version", "no-browser", "no-mcp", "non-interactive", "resume", "send", "dry-run", "yes", "force", "coverage"]);
 
 function parseArgs(argv: string[]): ParsedArgs {
   const args: string[] = [];
@@ -236,6 +238,7 @@ Usage:
   ${SAASFUNNELS_CLI_NAME} events validate --sequence <file> [--json]
   ${SAASFUNNELS_CLI_NAME} events sample [--source direct|posthog|segment] [--json]
   ${SAASFUNNELS_CLI_NAME} events sample --sequence [--json]
+  ${SAASFUNNELS_CLI_NAME} events discover --action <name> [--json]
   ${SAASFUNNELS_CLI_NAME} events send-test [--file <file>] [--json]
   ${SAASFUNNELS_CLI_NAME} features setup [--root <paths>] [--exclude <paths>] [--accept <ids|all>] [--reject <ids>] [--map <id=key>] [--manifest-only] [--apply] [--json]
   ${SAASFUNNELS_CLI_NAME} features check --feature <key> --account-id <uuid> [--environment test] [--json]
@@ -250,6 +253,7 @@ Usage:
   ${SAASFUNNELS_CLI_NAME} catalog diff [feature setup options]
   ${SAASFUNNELS_CLI_NAME} ci catalog-sync [--source <paths>] [--keep-prices <plan keys>] [--yes] [--force] [--dry-run] [--json]
   ${SAASFUNNELS_CLI_NAME} doctor [--events] [--mappings] [--destinations] [--signals] [--json]
+  ${SAASFUNNELS_CLI_NAME} doctor --coverage --action <name> [--feature <key>] [--workspace-id <id>] [--json]
   ${SAASFUNNELS_CLI_NAME} readiness [--json]
   ${SAASFUNNELS_CLI_NAME} verify [--event <file>] [--catalog <file>] [--live] [--json]
   ${SAASFUNNELS_CLI_NAME} funnels types <funnel_id> [--out <path> | --check <installed-types-path> [--json]]
@@ -434,10 +438,11 @@ async function commandEvents(
   if (action === "sample") return commandEventsSample(flags);
   if (action === "send-test")
     return commandEventsSendTest(args.slice(1), flags, options);
+  if (action === "discover") return commandEventsDiscover(flags, options);
   return result(
     2,
     "",
-    `Usage: ${SAASFUNNELS_CLI_NAME} events validate|sample|send-test\n`,
+    `Usage: ${SAASFUNNELS_CLI_NAME} events validate|sample|discover|send-test\n`,
   );
 }
 
@@ -1012,10 +1017,12 @@ async function commandEventsSendTest(
   );
 }
 
+/* Reads only. A body is for a read whose question shouldn't sit in a URL. */
 async function developerGet(
   path: string,
   flags: ParsedArgs["flags"],
   options: SaaSFunnelsCliOptions,
+  question?: unknown,
 ) {
   const key =
     envValue(options, SAASFUNNELS_ENV.apiKey) ??
@@ -1031,8 +1038,9 @@ async function developerGet(
     {
       headers: {
         authorization: `Bearer ${key}`,
+        ...(question === undefined ? {} : { "content-type": "application/json" }),
       },
-      method: "GET",
+      ...(question === undefined ? { method: "GET" } : { body: JSON.stringify(question), method: "POST" }),
     },
   );
   const body = await response.json();
@@ -1129,10 +1137,92 @@ async function commandFunnels(
   return result(0, `Wrote ${out}\n`);
 }
 
+const placeText = ({ file, line }: { file: string; line: number }) => `${file}:${line}`;
+const plain = (value: string) => value.replace(/_/g, " ");
+
+function changeText(change: MeasurementScan["change"]) {
+  if (!change) return [];
+  return [
+    "",
+    `Add ${change.event_name} at ${placeText(change.location)}.`,
+    `- When: ${change.trigger}`,
+    `- Properties: ${change.properties.join(", ")}`,
+    `- event_id: ${change.event_id}`,
+    ...(change.send_with ? [`- Send it with ${change.send_with.symbol} in ${change.send_with.file}`] : []),
+  ];
+}
+
+/* Runs a local scan, or says why it couldn't. */
+async function scanAction(flags: ParsedArgs["flags"], options: SaaSFunnelsCliOptions) {
+  const action = flagString(flags, "action");
+  if (!action || !actionPattern.test(action) || action.length > 80)
+    return { error: "Add --action with a stable name for what the customer does, such as --action report.export." };
+  try {
+    return { scan: await discoverMeasurement({ action, cwd: cwd(options) }) };
+  } catch (error) {
+    const message = error instanceof Error ? error.message : "";
+    return { error: /^(?:Feature discovery needs|Unsupported source)/.test(message) ? message : "Couldn't read this app's code. Run this inside its Git repository." };
+  }
+}
+
+/* What the code already records for one action (LEA-3004). Stays local. */
+async function commandEventsDiscover(flags: ParsedArgs["flags"], options: SaaSFunnelsCliOptions) {
+  const { error, scan } = await scanAction(flags, options);
+  if (!scan) return jsonMode(flags) ? jsonResult(2, { error, ok: false }) : result(2, "", `${error}\n`);
+  const code = measurementExitCode(scan.verdict);
+  if (jsonMode(flags)) return jsonResult(code, scan);
+  return result(code, [
+    `${scan.action}: ${scan.verdict === "covered" ? "every step found in the code" : scan.verdict === "missing" ? "something is missing" : "couldn't tell"}`,
+    ...Object.entries(scan.steps).map(([step, state]) => {
+      const found = scan.events.filter((event) => event.step === step);
+      return `- ${step}: ${found.length ? found.map((event) => `${event.event_name} (${placeText(event)}${event.sent_from === "browser" ? ", browser only" : ""})`).join(", ") : plain(state)}`;
+    }),
+    ...scan.unknown.map((item) => `- Unknown: ${item.detail}${item.files.length ? ` ${item.files.join(", ")}` : ""}`),
+    ...changeText(scan.change),
+    "",
+    `Next: ${scan.next_check}`,
+    "",
+  ].join("\n"));
+}
+
+/* The same scan, compared with what the workspace received. */
+async function commandDoctorCoverage(flags: ParsedArgs["flags"], options: SaaSFunnelsCliOptions) {
+  const stop = (message: string) =>
+    jsonMode(flags) ? jsonResult(2, { error: message, ok: false }) : result(2, "", `${message}\n`);
+  const { error, scan } = await scanAction(flags, options);
+  if (!scan) return stop(error!);
+  let check: ReturnType<typeof compareMeasurement>;
+  try {
+    const workspaceId = (await developerGet("/api/developer-tools/workspace", flags, options)).data?.workspace_id;
+    if (typeof workspaceId !== "string" || !workspaceId) return stop("SaaSFunnels didn't confirm the workspace for this key.");
+    const wanted = flagString(flags, "workspace-id");
+    if (wanted && wanted !== workspaceId) return stop("This key belongs to another workspace.");
+    const body = await developerGet("/api/developer-tools/measurement/coverage", flags, options, coverageRequest(scan, { featureKey: flagString(flags, "feature"), label: flagString(flags, "label") }));
+    check = compareMeasurement(scan, { coverage: body.data?.coverage, workspaceId });
+  } catch (failure) {
+    if (failure instanceof MeasurementCheckError) return stop(failure.message);
+    /* Still useful without a key: what the code shows, and nothing more. */
+    check = compareMeasurement(scan, { reason: failure instanceof Error ? failure.message : "The workspace couldn't be read." });
+  }
+  const code = measurementExitCode(check.verdict);
+  if (jsonMode(flags)) return jsonResult(code, check);
+  return result(code, [
+    `${check.action}: ${check.verdict === "covered" ? "every step arrives" : check.verdict === "missing" ? "something needs fixing" : "couldn't confirm every step"}`,
+    ...Object.entries(check.steps).map(([step, { detail, finding }]) => `- ${step}: ${plain(finding)}. ${detail}`),
+    ...(check.workspace.reason ? [`- Workspace not checked: ${check.workspace.reason}`] : []),
+    ...check.limitations.map((item) => `- ${item}`),
+    ...(check.change?.kind === "add_event" ? changeText(check.change as MeasurementScan["change"]) : check.change ? ["", (check.change as { detail: string }).detail] : []),
+    "",
+    `Next: ${check.next_check}`,
+    "",
+  ].join("\n"));
+}
+
 async function commandDoctor(
   flags: ParsedArgs["flags"],
   options: SaaSFunnelsCliOptions,
 ) {
+  if (hasFlag(flags, "coverage")) return commandDoctorCoverage(flags, options);
   const focused = ["events", "mappings", "destinations", "signals"].filter(
     (flag) => hasFlag(flags, flag),
   );

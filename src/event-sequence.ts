@@ -4,6 +4,7 @@
    about what SaaSFunnels received. */
 import {
   countAttempts,
+  sharedEventSteps,
   stepForEventName,
   validateDeveloperToolEventPayload,
   type AttemptCounts,
@@ -36,7 +37,6 @@ export type SequenceReport = {
 type Json = Record<string, unknown>;
 const object = (value: unknown): Json => (value && typeof value === "object" && !Array.isArray(value) ? (value as Json) : {});
 const text = (value: unknown) => (typeof value === "string" && value.trim() ? value.trim() : null);
-const shared: Record<string, MeasurementStep> = { paywall_blocked: "blocked", usage_limit_hit: "blocked" };
 const steps = new Set(["attempted", "blocked", "failed", "completed"]);
 const countKeys = ["ambiguous", "blocked", "completed", "failed", "recovered", "total", "unresolved"] as const;
 
@@ -81,7 +81,7 @@ export function checkEventSequence(input: unknown): SequenceReport {
       add("error", "not_kept", 'SaaSFunnels would accept this event but not keep it. Add "event_kind": "product_action".', index);
 
     const chosen = text(stepNames[name]);
-    const step = (chosen && steps.has(chosen) ? chosen : null) as MeasurementStep | null ?? (action ? stepForEventName(name, action) : null) ?? shared[name] ?? null;
+    const step = (chosen && steps.has(chosen) ? chosen : null) as MeasurementStep | null ?? (action ? stepForEventName(name, action) : null) ?? sharedEventSteps[name] ?? null;
     if (action && name && !step)
       add("warning", "step_unknown", `Can't tell which step this is. Add it to "steps", such as { "${name}": "failed" }.`, index);
 
