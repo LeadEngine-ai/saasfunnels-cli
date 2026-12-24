@@ -69,7 +69,7 @@ For Feature trials, seat changes and add-ons, ask the agent to check the existin
 ### Funnels your app draws
 
 ```bash
-saasfunnels funnels types <funnel_id> --out src/funnel-types.ts   # typed steps, answers and buttons
+saasfunnels funnels types <funnel_id> --out src/funnel-types.ts   # typed steps, answers, buttons and your own checkout
 ```
 
 Save the generated file with the app release you tested. Before regenerating it, compare that file with the current draft.
@@ -79,6 +79,14 @@ saasfunnels funnels types <funnel_id> --check src/funnel-types.ts --json
 ```
 
 This reads the draft and never uploads or overwrites the file. Exit 0 means the recorded bindings match. Copy and targeting can change without changing these bindings. Exit 1 lists the placement, components, fields or actions to review. Exit 2 means the check lacks evidence, including older files without a binding snapshot. Use the app version you shipped to establish a baseline. Generating both files from the new draft cannot establish support. Always confirm the running app in Test.
+
+### Draw your own checkout
+
+For a one-time purchase inside your own page, such as an assessment, the same command also writes the types for `window.saasfunnels.funnels.getCheckout`. Your page draws the offer, total and buttons. SaaSFunnels takes the payment and Stripe collects the card.
+
+The built-in checkout is the better choice for most pages: it handles declines, retries and the receipt for you. It's also the only choice for several extras, a free order or offers on the receipt. The generated file says so when a Funnel needs it. `--check` doesn't cover this checkout, so test the page after you change the Funnel. Your site's SaaSFunnels code must be a version that has `getCheckout`.
+
+`confirmed` means the order is paid. It doesn't mean the buyer has access, so check that on your own server. Treat any other status as not paid yet, and use `resume()` to check the same order without charging again.
 
 ### Find missing measurement for one action
 

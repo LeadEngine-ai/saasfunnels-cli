@@ -142,6 +142,86 @@ export function checkFunnelBinding(definition: unknown, funnelId: string, source
     : { status: "unchanged", message: "The saved bindings match. Confirm the running app in Test.", changes };
 }
 
+/* A checkout the merchant's own page draws (LEA-3015). The Browser SDK isn't
+   on npm, so a site has nowhere else to get these. Keep them the same as
+   packages/funnels-browser/src/headless-checkout.ts in the app. */
+const checkoutTypes = `/** Show all of it, then pass this same object back when the buyer pays. Amounts are in the currency's smallest unit. */
+export type FunnelCheckoutTerms = Readonly<{
+  label: string;
+  confirmation: string;
+  amountMinor: number;
+  currency: string;
+  totalMinor: number;
+  saveCardForFollowUp: boolean;
+  bump: Readonly<{ label: string; amountMinor: number; selected: boolean }> | null;
+}>;
+
+/** Only "confirmed" means the order is paid. "pending" and "unavailable" are never a success. */
+export type FunnelCheckoutState = Readonly<{
+  status: "loading" | "unavailable" | "ready" | "pending" | "follow_up" | "confirmed" | "declined";
+  message: string | null;
+  terms: FunnelCheckoutTerms | null;
+  /** Keep Pay off while this is false, including after the total changes. */
+  paymentReady: boolean;
+  /** What was paid for. It never shows that the buyer has access: ask your own server. */
+  receipt: {
+    items: Array<{
+      amountMinor: number;
+      currency: string;
+      link: string | null;
+      name: string;
+      renewal?: { price: string; trialDays: number };
+    }>;
+    totals: Array<{ amountMinor: number; currency: string }>;
+  } | null;
+}>;
+
+export type FunnelCheckout = {
+  getSnapshot(): FunnelCheckoutState;
+  subscribe(listener: () => void): () => void;
+  selectBump(selected: boolean): void;
+  /** Returns its cleanup. Keep the element on the page while the buyer pays or retries. */
+  mountPayment(element: HTMLElement): () => void;
+  /** Finishing is not a payment result. Read the state. */
+  confirm(input: { email: string; terms: FunnelCheckoutTerms; saveCard?: boolean }): Promise<void>;
+  acceptOffer(terms: FunnelCheckoutTerms): Promise<void>;
+  declineOffer(): Promise<void>;
+  /** Checks the original order. Never charges again. */
+  resume(): Promise<void>;
+  destroy(): void;
+};
+
+/** The part of window.saasfunnels.funnels this checkout uses. An older SDK has no getCheckout, and null means it couldn't load. */
+export type FunnelCheckoutRuntime = {
+  registerPlacement(placement: FunnelCheckoutPlacementKey): unknown;
+  getCheckout?(placement: FunnelCheckoutPlacementKey): Promise<FunnelCheckout | null>;
+};`;
+
+function checkoutLines(definition: JsonObject): string[] {
+  const steps = Array.isArray(definition.steps) ? definition.steps.filter(isObject) : [];
+  const guestPayments = steps
+    .flatMap((step) => (Array.isArray(step.content) ? step.content.filter(isObject) : []))
+    .filter((block) => block.kind === "payment" && block.purpose === "pay_once" && block.guestCheckout === true);
+  const [payment] = guestPayments;
+  if (!payment) return [];
+  const placement = isObject(definition.trigger) ? key.safeParse(definition.trigger.placementKey) : undefined;
+  const extras = Array.isArray(payment.orderBumps) ? payment.orderBumps.length : payment.orderBump ? 1 : 0;
+  const reason = guestPayments.length > 1 ? "it takes more than one first payment"
+    : extras > 1 ? "it offers more than one extra at checkout"
+      : definition.surface !== "inline" || definition.hostedSlug ? "it doesn't open inside the page"
+        : definition.drawnByApp === true ? "its steps are drawn by the app"
+          : !placement?.success ? "its placement couldn't be read"
+            : undefined;
+  if (reason) return [`// Use the built-in checkout for this Funnel: ${reason}.`, ""];
+  return [
+    "/** The checkout, for a page that draws its own layout. */",
+    `export type FunnelCheckoutPlacementKey = ${literal(placement!.data!)};`,
+    "",
+    checkoutTypes,
+    "",
+  ];
+}
+
 export function funnelTypesSource(definition: unknown, funnelId: string) {
   if (!isObject(definition) || !Array.isArray(definition.steps))
     throw new Error("That Funnel has no steps to describe.");
@@ -175,6 +255,6 @@ export function funnelTypesSource(definition: unknown, funnelId: string) {
     lines.push("");
     map.push(`  ${literal(String(step.key))}: { answers: ${name}Answers; blockKey: ${name}BlockKey; navigationKey: ${name}NavigationKey };`);
   }
-  lines.push("export type FunnelSteps = {", ...map, "};", "");
+  lines.push("export type FunnelSteps = {", ...map, "};", "", ...checkoutLines(definition));
   return lines.join("\n");
 }

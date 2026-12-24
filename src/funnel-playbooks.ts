@@ -112,11 +112,60 @@ const websitePageCheck = `Before creating anything, check whether this page alre
 
 const websiteRecheck = "When you come back to a saved draft, read website_connection again and check the checkout, any extra and whether the card is saved for a follow-up offer. Don't offer to install what's already there.";
 
+/* LEA-3015: the founder's page draws the checkout and SaaSFunnels takes the
+   payment. Paid, access and "we don't know yet" stay three different things. */
+const customCheckout = `Choose the checkout
+Use the built-in checkout unless the founder asks to draw their own, or the purchase belongs inside something their page already draws, such as an assessment. The built-in one handles the card form, extras, receipt, declines and retries, and its layout can change from Studio.
+A custom checkout needs one inline placement, a price above zero, at most one extra at checkout and at most a one-click follow-up offer. For several extras, a free order or offers on the receipt, use the built-in checkout. Tell the founder that a layout change needs a site deploy, while prices, the extra and the follow-up still change in Studio. Keep the Funnel inline: don't set renderer app for this.
+Their SDK must have it. On their page, typeof window.saasfunnels.funnels.getCheckout must be "function". If it isn't, use the built-in checkout and say why. Never build a card form or copy the method in.
+
+Draw it
+1. Run npx saasfunnels funnels types <funnel_id> --out src/funnel-types.ts for this Funnel's placement and checkout types. If the file says to use the built-in checkout, do that.
+2. Use getCheckout instead of the inline element from step 3 above, never both on one placement:
+
+~~~js
+const funnels = window.saasfunnels.funnels;
+const unregister = funnels.registerPlacement("one_time_purchase"); // the placement saved in the draft
+const checkout = await funnels.getCheckout("one_time_purchase").catch(() => null);
+if (!checkout) showUnavailable(); // couldn't load: no Pay button
+else {
+  const draw = () => drawOrder(checkout.getSnapshot());
+  const stop = checkout.subscribe(draw);
+  const unmount = checkout.mountPayment(cardElement); // one empty element that stays on the page
+  draw();
+  // Only when the customer leaves the page:
+  leavePage = () => {
+    stop(); unmount(); checkout.destroy();
+    if (typeof unregister === "function") unregister(); // not a function while the SDK is still loading
+  };
+}
+~~~
+
+In React, use useFunnelCheckout("one_time_purchase") if the app already has @saasfunnels/funnels-react. It registers the placement itself. That package isn't on npm, so otherwise read the same checkout with useSyncExternalStore(checkout.subscribe, checkout.getSnapshot).
+3. ready: show everything in state.terms, with the current total. Connect the extra to selectBump. Keep Pay off until state.paymentReady is true, also after the total changes. If terms.saveCardForFollowUp is true, ask before keeping the card. On Pay, call confirm({ email, terms: state.terms, saveCard }) with the same terms object the buyer just saw.
+4. follow_up: show the new terms and price. Yes calls acceptOffer(state.terms) and No thanks calls declineOffer().
+5. declined: show state.message. For the first payment, keep the same card form and receipt email for the retry. For a follow-up whose terms are still there, let them try acceptOffer again.
+
+Paid is not access
+- confirmed means the order is paid. Show state.receipt. It doesn't mean the buyer can use the product.
+- Open the report, download or account only when the founder's own server says this buyer has access, from the orders it receives. Until then say the order is paid and access is on its way.
+- A refund or a late order changes access on their server, never in the page.
+
+Never call an uncertain result a success
+- Only state.status says what happened. A finished confirm, acceptOffer or resume call, a card form that closed or a Stripe result doesn't.
+- pending means nobody knows yet: keep Pay off, show state.message and offer Check status, which calls resume(). It checks the same order and never charges again.
+- unavailable, a missing checkout or an error isn't a payment, and it isn't proof that nothing was charged. Keep Pay off. If the buyer may have paid, ask them to contact the founder instead of paying again.
+- Never add your own timeout, retry or second checkout around a payment.
+
+What you may do
+Edit the page and the draft, and test with simulated or Test payments the founder has agreed to. Never handle card details, set a price in the page, approve a payment from the browser, give access, charge or refund. The owner publishes.
+Check a decline and retry, a bank check, changing the extra, a reload while pending, skipping the follow-up, and a paid order whose access hasn't arrived.`;
+
 /* LEA-3013: an AI-built sales page that keeps its own address and design. */
 const websitePurchase = (check = "") => `Sell from a page the founder already has
 Use this for the one_time_purchase starter on an existing page, such as /audit. Keep the page, its address and its design.
 ${check}1. Confirm each approved one-time price with get_offer_catalog. Add an extra only when the founder asks for one: use compose_offer with order_bump true on the existing Payment element, with a one-time price in the same currency. If the mix they want isn't supported, stop and explain what is.
-2. Use the SaaSFunnels code the site already has. If it's missing, set it up first. Never add a second copy or your own payment form.
+2. Use the SaaSFunnels code the site already has. If it's missing, set it up first. Never add a second copy or your own card form.
 3. Look for a placement already on the page and reuse it. Only if there is none, add it in one of these two ways, never both. Use the placement and page saved in the draft. A changed offer at the same placement needs no second one:
 - The site uses the SaaSFunnels code snippet: add website_connection.host.inline_if_missing from get_funnel_definition once, where the offer goes. Do not call registerPlacement as well. If it's missing or null, stop and ask the owner to check the placement in Studio.
 - The app has already loaded the SDK and mounts its own elements: register the placement once when the page opens and remove it only when the customer leaves the page. The snippet's queue can't return a cleanup function, so never use this with the snippet:
@@ -134,7 +183,9 @@ unmount();
 4. Show the change to the site and wait for a yes. Keep the page usable when no Funnel shows. ${websiteRecheck}
 5. If the site can't receive orders yet, tell the owner to connect Purchases and receipts in Studio and check a sample before taking orders. A sample never gives anyone access.
 6. Finish with the exact studio_url, whether it's ready for Test, what setup is missing and the next check. The owner pays, refunds and publishes.
-If the founder needs steps this page can't show, explain that they need a hosted page and wait for a yes.`;
+If the founder needs steps this page can't show, explain that they need a hosted page and wait for a yes.
+
+${customCheckout}`;
 
 const launchSteps = (goal: string, template?: string, link?: string, apiBaseUrl?: string) => {
   const existing = suppliedLink(goal, link);

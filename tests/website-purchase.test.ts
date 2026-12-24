@@ -12,7 +12,7 @@ const snippet = 'trafficEntries: [{ kind: "route", eventKey: "website.route" }]'
 describe("selling from an existing page (LEA-3013)", () => {
   it("keeps the page and registers the placement once", () => {
     const text = launch({ goal: "Keep /audit and sell it", template: "one_time_purchase" });
-    for (const part of ["Goal: Keep /audit and sell it", snippet, "unmount();", "Never add a second copy or your own payment form",
+    for (const part of ["Goal: Keep /audit and sell it", snippet, "unmount();", "Never add a second copy or your own card form",
       "Keep the page usable when no Funnel shows", "A sample never gives anyone access", "exact studio_url"]) expect(text).toContain(part);
   });
 
