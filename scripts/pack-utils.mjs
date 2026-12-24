@@ -11,6 +11,7 @@ export const expectedPackageFiles = [
   "dist/saasfunnels.js",
   "dist/types/capabilities.d.ts",
   "dist/types/check-summary.d.ts",
+  "dist/types/event-sequence.d.ts",
   "dist/types/feature-setup.d.ts",
   "dist/types/funnel-brief.d.ts",
   "dist/types/funnel-playbooks.d.ts",
