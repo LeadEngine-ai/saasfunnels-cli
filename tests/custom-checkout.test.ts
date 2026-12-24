@@ -9,13 +9,18 @@ import { funnelTypesSource } from "../src/funnel-types.ts";
 import { getSaaSFunnelsMcpPrompt } from "../src/mcp.ts";
 
 const id = "22222222-2222-4222-8222-222222222222";
-const payment = { guestCheckout: true, key: "payment", kind: "payment", purpose: "pay_once" };
+const payment = { actionRef: { bindingKey: "buy" }, guestCheckout: true, key: "payment", kind: "payment", purpose: "pay_once" };
+const buy = (bindingKey: string, stepKey: string) => ({ destination: { actionRef: { bindingKey }, kind: "action", onSuccess: { kind: "step", stepKey } }, key: bindingKey });
+const no = { destination: { kind: "step", stepKey: "receipt" }, intent: "decline_offer", key: "no_thanks" };
+const addOn = { actionRef: { bindingKey: "add" }, key: "add_on_payment", kind: "payment", oneClick: true, purpose: "pay_once" };
+const offer = { content: [], key: "offer", navigation: [buy("buy", "add_on")] };
+const checkout = { content: [payment], key: "checkout", navigation: [] };
+const followUp = { content: [addOn], key: "add_on", navigation: [buy("add", "receipt"), no] };
+const receipt = { content: [], key: "receipt", navigation: [], purpose: "confirmation" };
 const purchase = (block: object = {}, definition: object = {}) => ({
+  entryStepKey: "offer",
   schemaVersion: 2,
-  steps: [
-    { content: [{ ...payment, orderBump: { label: "Add it" }, ...block }], key: "checkout", navigation: [{ key: "pay" }] },
-    { content: [{ key: "add_on_payment", kind: "payment", oneClick: true, purpose: "pay_once" }], key: "add_on", navigation: [] },
-  ],
+  steps: [offer, { ...checkout, content: [{ ...payment, orderBump: { label: "Add it" }, ...block }] }, followUp, receipt],
   surface: "inline",
   trigger: { placementKey: "one_time_purchase" },
   ...definition,
@@ -78,12 +83,32 @@ export async function pay() {
       [purchase({}, { drawnByApp: true }), "its steps are drawn by the app"],
       [purchase({}, { trigger: {} }), "its placement couldn't be read"],
       [purchase({}, { steps: [{ content: [payment, payment], key: "checkout", navigation: [] }] }), "it takes more than one first payment"],
+      ...[
+        purchase({}, { entryStepKey: "value", steps: [{ content: [], key: "value", navigation: [{ destination: { kind: "step", stepKey: "offer" }, key: "next" }] }, offer, checkout, followUp, receipt] }),
+        purchase({}, { steps: [{ ...offer, navigation: [...offer.navigation, buy("buy", "receipt")] }, checkout, followUp, receipt] }),
+        purchase({}, { steps: [{ ...offer, navigation: [{ ...offer.navigation[0], responseRoutes: [{}] }] }, checkout, followUp, receipt] }),
+      ].map((definition): [object, string] => [definition, "its first step doesn't have the button that buys"]),
+      ...[
+        { ...followUp, content: [{ ...addOn, purpose: "start_subscription" }] }, { ...followUp, navigation: [buy("add", "receipt")] }, { ...followUp, navigation: [...followUp.navigation, buy("other", "receipt")] },
+        { ...followUp, navigation: [buy("add", "receipt"), { ...no, destination: { kind: "step", stepKey: "question" } }] }, { ...followUp, content: [] },
+      ].map((step): [object, string] => [
+        purchase({}, { steps: [offer, checkout, step, { content: [], key: "question", navigation: [] }, receipt] }),
+        "a step after the payment isn't a one-click, one-time offer or the receipt",
+      ]),
     ];
     for (const [definition, reason] of reasons) {
       const source = funnelTypesSource(definition, id);
       expect(source).toContain(`// Use the built-in checkout for this Funnel: ${reason}.`);
       expect(source).not.toContain("FunnelCheckout");
     }
+  });
+
+  it("accepts a purchase with no follow-up, and one that offers something else after a no", () => {
+    const downsell = { ...followUp, content: [{ ...addOn, actionRef: { bindingKey: "less" } }], key: "downsell", navigation: [buy("less", "receipt"), no] };
+    for (const steps of [
+      [{ ...offer, navigation: [buy("buy", "receipt")] }, checkout, receipt],
+      [offer, checkout, { ...followUp, navigation: [buy("add", "receipt"), { ...no, destination: { kind: "step", stepKey: "downsell" } }] }, downsell, receipt],
+    ]) expect(funnelTypesSource(purchase({}, { steps }), id)).toContain('FunnelCheckoutPlacementKey = "one_time_purchase"');
   });
 
   it("adds nothing for a Funnel that takes no guest payment", () => {
@@ -101,7 +126,8 @@ describe("guidance for a checkout the page draws (LEA-3015)", () => {
   });
 
   it("keeps paid, access and uncertain apart", () => {
-    for (const part of ["confirmed means the order is paid", "only when the founder's own server says this buyer has access",
+    for (const part of ["The first order is paid whenever state.receipt is there", "Never ask for that payment again", "In every status show state.message",
+      "confirm refuses without saveCard true", "The Funnel's first step must have the button that buys", "only when the founder's own server says this buyer has access",
       "pending means nobody knows yet", "it isn't proof that nothing was charged", "It checks the same order and never charges again",
       "with the same terms object the buyer just saw", "give access, charge or refund"]) expect(text).toContain(part);
   });

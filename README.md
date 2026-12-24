@@ -86,7 +86,9 @@ For a one-time purchase inside your own page, such as an assessment, the same co
 
 The built-in checkout is the better choice for most pages: it handles declines, retries and the receipt for you. It's also the only choice for several extras, a free order or offers on the receipt. The generated file says so when a Funnel needs it. `--check` doesn't cover this checkout, so test the page after you change the Funnel. Your site's SaaSFunnels code must be a version that has `getCheckout`.
 
-`confirmed` means the order is paid. It doesn't mean the buyer has access, so check that on your own server. Treat any other status as not paid yet, and use `resume()` to check the same order without charging again.
+The first order is paid whenever `receipt` is set: at `confirmed`, and while a follow-up offer is shown or declined. That doesn't mean the buyer has access, so check that on your own server. While the status is `pending`, use `resume()` to check the same order without charging again. Show `message` in every status, because it says why Pay did nothing.
+
+The Funnel's first step must have the button that buys. After the payment, your page can show only one-click, one-time offers and the receipt.
 
 ### Find missing measurement for one action
 

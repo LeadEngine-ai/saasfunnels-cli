@@ -156,9 +156,10 @@ export type FunnelCheckoutTerms = Readonly<{
   bump: Readonly<{ label: string; amountMinor: number; selected: boolean }> | null;
 }>;
 
-/** Only "confirmed" means the order is paid. "pending" and "unavailable" are never a success. */
+/** The first order is paid whenever receipt is set, also while a follow-up is offered or declined. "pending" and "unavailable" are never a success. */
 export type FunnelCheckoutState = Readonly<{
   status: "loading" | "unavailable" | "ready" | "pending" | "follow_up" | "confirmed" | "declined";
+  /** Show it in every status. It says why Pay did nothing. */
   message: string | null;
   terms: FunnelCheckoutTerms | null;
   /** Keep Pay off while this is false, including after the total changes. */
@@ -182,7 +183,7 @@ export type FunnelCheckout = {
   selectBump(selected: boolean): void;
   /** Returns its cleanup. Keep the element on the page while the buyer pays or retries. */
   mountPayment(element: HTMLElement): () => void;
-  /** Finishing is not a payment result. Read the state. */
+  /** Finishing is not a payment result. Read the state. When terms.saveCardForFollowUp is true, it only runs with saveCard: true. */
   confirm(input: { email: string; terms: FunnelCheckoutTerms; saveCard?: boolean }): Promise<void>;
   acceptOffer(terms: FunnelCheckoutTerms): Promise<void>;
   declineOffer(): Promise<void>;
@@ -197,10 +198,55 @@ export type FunnelCheckoutRuntime = {
   getCheckout?(placement: FunnelCheckoutPlacementKey): Promise<FunnelCheckout | null>;
 };`;
 
+const stepBlocks = (step: JsonObject) => (Array.isArray(step.content) ? step.content.filter(isObject) : []);
+const stepButtons = (step: JsonObject) => (Array.isArray(step.navigation) ? step.navigation.filter(isObject) : []);
+const bindingKey = (value: JsonObject) => (isObject(value.actionRef) ? value.actionRef.bindingKey : undefined);
+
+const routed = (button: JsonObject) => Array.isArray(button.responseRoutes) && button.responseRoutes.length > 0;
+
+/** The one button on this step that runs the payment, as the SDK looks for it. A follow-up can have no other action beside it. */
+function buyButton(step: JsonObject | undefined, payment: JsonObject) {
+  const runs = (item: JsonObject) => isObject(item.destination) && bindingKey(item.destination) === bindingKey(payment);
+  const buttons = step ? stepButtons(step).filter((item) =>
+    isObject(item.destination) && item.destination.kind === "action" && (payment.oneClick === true || runs(item))) : [];
+  const [button] = buttons;
+  if (!button || buttons.length > 1 || routed(button) || bindingKey(payment) === undefined || !runs(button)) return undefined;
+  return button.destination as JsonObject;
+}
+
+/* getCheckout sells only from the step the buyer is on, and after the first
+   payment it can show a one-click, one-time offer or the receipt. Any other
+   step would leave a buyer who has paid on "checking your payment". */
+function stepReason(definition: JsonObject, steps: JsonObject[], payment: JsonObject) {
+  const find = (stepKey: unknown) => steps.find((step) => step.key === stepKey);
+  const first = buyButton(find(definition.entryStepKey), payment);
+  if (!first) return "its first step doesn't have the button that buys";
+  const unsupported = "a step after the payment isn't a one-click, one-time offer or the receipt";
+  const next: unknown[] = [first.onSuccess];
+  const seen = new Set<JsonObject>();
+  for (const [index, destination] of next.entries()) {
+    if (!isObject(destination) || destination.kind !== "step") {
+      if (index === 0) return unsupported;
+      continue;
+    }
+    const step = find(destination.stepKey);
+    if (!step) return unsupported;
+    if (step.purpose === "confirmation" || seen.has(step)) continue;
+    seen.add(step);
+    const offer = stepBlocks(step)
+      .filter((block) => block.kind === "payment" && block.purpose === "pay_once" && block.oneClick === true)
+      .map((block) => buyButton(step, block)).find(Boolean);
+    const [decline, another] = stepButtons(step).filter((item) => item.intent === "decline_offer");
+    if (!offer || !decline || another || routed(decline)) return unsupported;
+    next.push(offer.onSuccess, decline.destination);
+  }
+  return undefined;
+}
+
 function checkoutLines(definition: JsonObject): string[] {
   const steps = Array.isArray(definition.steps) ? definition.steps.filter(isObject) : [];
   const guestPayments = steps
-    .flatMap((step) => (Array.isArray(step.content) ? step.content.filter(isObject) : []))
+    .flatMap(stepBlocks)
     .filter((block) => block.kind === "payment" && block.purpose === "pay_once" && block.guestCheckout === true);
   const [payment] = guestPayments;
   if (!payment) return [];
@@ -211,7 +257,7 @@ function checkoutLines(definition: JsonObject): string[] {
       : definition.surface !== "inline" || definition.hostedSlug ? "it doesn't open inside the page"
         : definition.drawnByApp === true ? "its steps are drawn by the app"
           : !placement?.success ? "its placement couldn't be read"
-            : undefined;
+            : stepReason(definition, steps, payment);
   if (reason) return [`// Use the built-in checkout for this Funnel: ${reason}.`, ""];
   return [
     "/** The checkout, for a page that draws its own layout. */",

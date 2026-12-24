@@ -116,7 +116,7 @@ const websiteRecheck = "When you come back to a saved draft, read website_connec
    payment. Paid, access and "we don't know yet" stay three different things. */
 const customCheckout = `Choose the checkout
 Use the built-in checkout unless the founder asks to draw their own, or the purchase belongs inside something their page already draws, such as an assessment. The built-in one handles the card form, extras, receipt, declines and retries, and its layout can change from Studio.
-A custom checkout needs one inline placement, a price above zero, at most one extra at checkout and at most a one-click follow-up offer. For several extras, a free order or offers on the receipt, use the built-in checkout. Tell the founder that a layout change needs a site deploy, while prices, the extra and the follow-up still change in Studio. Keep the Funnel inline: don't set renderer app for this.
+A custom checkout needs one inline placement, a price above zero and at most one extra at checkout. The Funnel's first step must have the button that buys. After the payment it can show only one-click, one-time offers and the receipt, so use the built-in checkout for a subscription or a question there. The starter opens on an introduction, which the founder's page already gives: with their yes, make the offer the first step. For several extras, a free order or offers on the receipt, use the built-in checkout. Tell the founder that a layout change needs a site deploy, while prices, the extra and the follow-up still change in Studio. Keep the Funnel inline: don't set renderer app for this.
 Their SDK must have it. On their page, typeof window.saasfunnels.funnels.getCheckout must be "function". If it isn't, use the built-in checkout and say why. Never build a card form or copy the method in.
 
 Draw it
@@ -142,12 +142,13 @@ else {
 ~~~
 
 In React, use useFunnelCheckout("one_time_purchase") if the app already has @saasfunnels/funnels-react. It registers the placement itself. That package isn't on npm, so otherwise read the same checkout with useSyncExternalStore(checkout.subscribe, checkout.getSnapshot).
-3. ready: show everything in state.terms, with the current total. Connect the extra to selectBump. Keep Pay off until state.paymentReady is true, also after the total changes. If terms.saveCardForFollowUp is true, ask before keeping the card. On Pay, call confirm({ email, terms: state.terms, saveCard }) with the same terms object the buyer just saw.
-4. follow_up: show the new terms and price. Yes calls acceptOffer(state.terms) and No thanks calls declineOffer().
-5. declined: show state.message. For the first payment, keep the same card form and receipt email for the retry. For a follow-up whose terms are still there, let them try acceptOffer again.
+3. In every status show state.message when there is one. It says why Pay did nothing, such as a missing email.
+4. ready: show everything in state.terms, with the current total. Connect the extra to selectBump. Keep Pay off until state.paymentReady is true, also after the total changes. If terms.saveCardForFollowUp is true, ask to keep the card for this order and keep Pay off until the buyer agrees: confirm refuses without saveCard true. On Pay, call confirm({ email, terms: state.terms, saveCard }) with the same terms object the buyer just saw.
+5. follow_up: the first order is already paid. Show state.receipt, then the new terms and price. Yes calls acceptOffer(state.terms) and No thanks calls declineOffer().
+6. declined: if state.receipt is there, only the follow-up was declined and the first order is still paid. For the first payment, keep the same card form and receipt email for the retry. For a follow-up whose terms are still there, let them try acceptOffer again.
 
 Paid is not access
-- confirmed means the order is paid. Show state.receipt. It doesn't mean the buyer can use the product.
+- The first order is paid whenever state.receipt is there: at confirmed, and while a follow-up is offered or declined. Never ask for that payment again. It doesn't mean the buyer can use the product.
 - Open the report, download or account only when the founder's own server says this buyer has access, from the orders it receives. Until then say the order is paid and access is on its way.
 - A refund or a late order changes access on their server, never in the page.
 
