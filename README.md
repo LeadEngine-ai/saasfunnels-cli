@@ -60,6 +60,8 @@ You don't need those names. Tell your agent "customers say the export fails" and
 
 When a requested starter is unavailable, the `launch_funnel` playbook asks your agent to explain the limitation and get your approval before switching to another starter, a blank draft, or your own app components. Share an existing Studio link to keep editing that Funnel.
 
+To sell from a page you already have, ask "Keep my sales page at /audit and add a one-time purchase." Your agent keeps the page and its address, uses the SaaSFunnels code already on the site, shows you the change first and returns the Studio link with what is left to set up.
+
 For Feature trials, seat changes and add-ons, ask the agent to check the existing Offer and its plan mapping. If the terms need new configuration, open the step’s Offer in Studio. The agent can then check the saved terms with `review_offer_terms`.
 
 `saasfunnels mcp serve` runs a local, read-only MCP server with a Developer tools key. Agents build and edit Funnels on the hosted server.
