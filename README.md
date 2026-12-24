@@ -111,7 +111,7 @@ Add a Funnel, a site and an environment to see where the setup stands:
 saasfunnels doctor --coverage --action report.export --funnel-id <funnel_id> --site https://app.example.com --environment test
 ```
 
-This adds separate answers to the event check: whether SaaSFunnels is installed on that site, how the Funnel is connected, and whether it was shown in the last 30 days. One doesn't prove another, and the exit code is still about the events only. `installation.fix` or `change` holds one thing to fix. Fix it, then run the check again.
+This adds separate answers to the event check: whether SaaSFunnels is installed on that site, how the Funnel is connected, and whether it was shown in the last 30 days. One doesn't prove another, and the exit code is still about the events only. The check can't see showings of a Funnel that opens on a page, so open its Results for those. `installation.fix` or `change` holds one thing to fix. Fix it, then run the check again.
 
 It suggests installing SaaSFunnels only when you name both the site and the environment, and SaaSFunnels has never been seen in the workspace. If an app already connects through its own server, or anything else could explain it, the answer is `unknown`. It can't always see such an app, so the suggestion says to check for one first. Every read is read-only: it never starts a Test, publishes or changes anything. The Studio link is for workspace members, and it's left out in CI or when the Funnel can't be confirmed. Install codes aren't repeated.
 

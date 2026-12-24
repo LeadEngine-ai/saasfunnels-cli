@@ -104,7 +104,7 @@ function shownAnswer(environment: CheckEnvironment, routes: Json[], confirmed: b
   /* A failed read looks the same as no showing, and neither is about the install. */
   return unknown(here.length
     ? `No showing was found in the last ${WINDOW_DAYS} days. That can be low use, or a record that couldn't be read. It doesn't mean SaaSFunnels isn't installed.`
-    : "This check can't see showings here. Open the Funnel's Results.");
+    : "This check only sees showings that a connected app's event opened. For a Funnel that opens another way, such as on a page, open its Results.");
 }
 
 /** What the workspace said about one Funnel and one site. */
@@ -136,9 +136,13 @@ export function checkInstallation(asked: Asked, answers: {
   const { fix: siteFix, site } = siteAnswer(asked, answers.site, workspaceId, answers.now, { appConnected: confirmed && routes.length > 0, funnelShown });
   /* The suggested repair may be for the other environment. */
   const broken = (route: Json) => route.routing !== "automatic" && route.displayObserved !== true;
-  const applies = !asked.environment || !routes.length || routes.some((route) => route.environment === asked.environment && broken(route));
+  const applies = !asked.environment || routes.some((route) => route.environment === asked.environment && broken(route));
+  /* Only an app event has routes. For any other start, such as a page, "needs
+     repair" can just mean this draft has no Test of its own, while a published
+     version already opens and sells. So it's never called broken here. */
+  const unproven = state === "needs_repair" && !routes.length;
   const repair = object(found.repair);
-  const funnelFix = state === "needs_repair" && applies ? text(repair.label) : null;
+  const funnelFix = state === "needs_repair" && !unproven && applies ? text(repair.label) : null;
   return {
     environment: asked.environment ?? null,
     fix: !confirmed ? null
@@ -146,11 +150,12 @@ export function checkInstallation(asked: Asked, answers: {
         : funnelFix ? { detail: funnelFix, kind: "funnel", link: link(repair.href) }
           : null,
     funnel: {
-      detail: confirmed ? text(found.detail) ?? "Its connection couldn't be worked out."
+      detail: confirmed && unproven ? "This check can't tell whether its start works. Open its Results. If nobody has seen it yet, run it once in Test."
+        : confirmed ? text(found.detail) ?? "Its connection couldn't be worked out."
         : missing ? "This workspace has no Funnel you can edit with this ID." : "The Funnel couldn't be read.",
       funnel_id: asked.funnelId,
       name: confirmed ? text(found.funnelName) : null,
-      state: confirmed ? state : "unknown",
+      state: confirmed && !unproven ? state : "unknown",
     },
     shown: (asked.environment ? [asked.environment] : (["test", "production"] as const)).map((environment) => shownAnswer(environment, routes, confirmed)),
     site,

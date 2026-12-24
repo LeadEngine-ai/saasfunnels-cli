@@ -26,6 +26,12 @@ const funnel = (change: Json = {}) => ({
 });
 /* A Funnel on a website: no app is connected through its own server. */
 const website = funnel({ detail: "This Funnel opens from who sees it and where, not from an event in the app.", routes: [], state: "unknown" });
+/* A Funnel that opens on a page. The app never lists routes for it, and says
+   this for any draft without a Test of its own, even one that already sells. */
+const page = funnel({
+  detail: "The app doesn't send website.route yet.", entry: { eventKey: "website.route", kind: "event", placementKey: "guest-purchase" },
+  repair: { href: null, label: "Get the code for website.route with propose_funnel_entry_installation, then run it once in Test." }, routes: [], state: "needs_repair",
+});
 const shown = funnel({ routes: [route("test", { displayObserved: true })] });
 const broken = (environment = "test") => funnel({ repair: { href: open("/app/setup?repair=report_ready"), label: `Turn on report_ready for the ${environment === "test" ? "Test" : "Live"} app in Setup.` }, routes: [route(environment, { routing: "app_managed" })], state: "needs_repair" });
 const code = (change: Json = {}) => ({ allowed_sites: [site], client_key: secret, installation_id: other, last_failure_at: null, last_seen_at: null, last_seen_site: null, snippet: `<script data-key="${secret}"></script>`, status: "connected", ...change });
@@ -117,6 +123,18 @@ describe("doctor --coverage --funnel-id (LEA-2997)", () => {
     expect((await run({ args, installation: broken("test") })).check.installation).toMatchObject({ fix: null, shown: [{ environment: "production", finished: null, state: "unknown" }] });
     expect((await run({ args, installation: broken("production") })).check.installation.fix).toMatchObject({ kind: "funnel" });
     expect((await run({ args, installation: { ...broken("production"), state: "unknown" } })).check.installation.fix).toBeNull();
+  });
+
+  it.each([["test"], ["production"], [undefined]])("never calls a Funnel that opens on a page broken, or holds back the event's fix for it: %s", async (environment) => {
+    const args = ["--funnel-id", funnelId, ...(environment ? ["--environment", environment] : [])];
+    const { check, text } = await run({ args, events: "missing", installation: page });
+    expect(check.installation).toMatchObject({ fix: null, funnel: { name: "Report offer", state: "unknown" }, studio_url: studio });
+    expect(check.installation.funnel.detail).toContain("Open its Results");
+    for (const item of check.installation.shown) expect(item).toMatchObject({ finished: null, state: "unknown", detail: expect.stringContaining("open its Results") });
+    expect(check.change).toMatchObject({ kind: "add_event" });
+    expect(text).not.toMatch(/website\.route|propose_funnel_entry_installation/);
+    const ready = await run({ args, installation: { ...page, detail: "website.route was seen opening this Funnel in Test.", repair: null, state: "ready" } });
+    expect(ready.check.installation).toMatchObject({ fix: null, funnel: { detail: "website.route was seen opening this Funnel in Test.", state: "ready" } });
   });
 
   it("never reads a missing showing as a failure, and keeps Test and Live apart", async () => {
