@@ -130,7 +130,7 @@ describe("funnels verify", () => {
   it.each([
     ["an earlier outcome was reversed", [1, 0], [0, 1], [0, 1], "reversed"],
     ["one of several was reversed", [3, 1], [2, 2], [0, 1], "reversed"],
-    ["one was reversed and another arrived", [1, 0], [1, 1], [0, 1], "reversed"],
+    ["a new one was reversed too", [0, 0], [0, 1], [0, 1], "reversed"],
     ["one was reversed and two arrived", [1, 0], [2, 1], [1, 1], "confirmed"],
     ["a new one arrived after old reversals", [0, 4], [1, 4], [1, 0], "confirmed"],
     ["nothing changed", [1, 4], [1, 4], [0, 0], "not_confirmed"],
@@ -142,6 +142,22 @@ describe("funnels verify", () => {
     expect(report.evidence.outcomes).toEqual({ reversed, verified });
     expect(report.results.confirmed_outcome.state).toBe(state);
     expect(code).toBe(state === "confirmed" ? 0 : 1);
+  });
+
+  // One stands, but it could be the old one or the new one.
+  it.each([
+    ["the confirmed total stayed the same", [1, 0], [1, 1]],
+    ["the confirmed total fell", [2, 0], [1, 2]],
+  ])("can't tell, whatever was expected, when %s", async (_name, [v0, r0], [v1, r1]) => {
+    const saved = await verify(journey({ journeys: 5, outcomes: { reversed: r0, verified: v0 } }));
+    for (const outcome of [true, false]) {
+      const { code, report } = await verify(journey({ journeys: 6, outcomes: { reversed: r1, verified: v1 } }), {
+        args: ["--since", "before.json", "--expect", "expected.json"], files: { "before.json": saved.report, "expected.json": { outcome } },
+      });
+      expect(report.evidence.outcomes).toEqual({ reversed: r1! - r0!, verified: null });
+      expect(report.results.confirmed_outcome).toEqual({ detail: expect.stringContaining("totals can't show"), state: "unknown" });
+      expect({ code, matched: report.expected.matched }).toEqual({ code: 1, matched: false });
+    }
   });
 
   it("still refuses a saved check whose outcomes have left the 30 days", async () => {

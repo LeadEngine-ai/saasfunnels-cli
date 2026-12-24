@@ -209,6 +209,9 @@ export function checkEventSequence(input: unknown): SequenceReport {
         test: row.test,
       })))
     : null;
+  /* The counter follows whole retry chains, so it can find a mix-up that no
+     single event shows. */
+  if (attempts?.ambiguous) ambiguous = true;
   const expected = compareExpected(file.expect, attempts);
   for (const difference of expected?.differences ?? []) add("error", "expectation_not_met", difference);
 

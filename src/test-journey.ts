@@ -113,11 +113,13 @@ export function buildTestJourney(input: {
   const { reversed, verified } = evidence.outcomes;
   const undone = reversed ? `${reversed} outcome${reversed === 1 ? " was" : "s were"} reversed ${scope}.` : "";
   const outcome: Check = verified === null
-    ? { detail: "Outcomes couldn't be read.", state: "unknown" }
+    ? { detail: undone && total.outcomes.verified !== null && before?.evidence?.outcomes.verified !== null
+        ? `${undone} Another may have been confirmed, but totals can't show that. Save a new check, then test again.`
+        : "Outcomes couldn't be read.", state: "unknown" }
     : verified > 0
       ? { detail: [`${verified} confirmed outcome${verified === 1 ? "" : "s"} ${scope}.`, undone].filter(Boolean).join(" "), state: "confirmed" }
       : undone
-        ? { detail: `${undone} None ${before ? "is known to be newly confirmed" : "is still confirmed"}.`, state: "reversed" }
+        ? { detail: `${undone} ${before ? "No new one was confirmed" : "None is still confirmed"}.`, state: "reversed" }
         : { detail: `No outcome was confirmed ${scope}. A click or an answer isn't an outcome.`, state: "not_confirmed" };
   const retry = retryCheck(evidence);
   /* An earlier visit can still move on after the saved check, so even one new
@@ -162,10 +164,13 @@ function subtract(now: Evidence, before: Evidence): Evidence {
   };
   const step = (key: string) => before.steps.find((item) => item.step_key === key);
   /* A reversal moves an earlier outcome from verified to reversed. That isn't
-     an old saved check, and it isn't a new success either. */
+     an old saved check, and it isn't a new success either. When a new outcome
+     arrived too, one that still stands may be the new one or an old one. */
   const reversed = less(now.outcomes.reversed, before.outcomes.reversed);
-  const known = less(add(now.outcomes), add(before.outcomes));
-  const verified = known === null ? null : Math.max(0, now.outcomes.verified! - before.outcomes.verified!);
+  const arrived = less(add(now.outcomes), add(before.outcomes));
+  const gained = arrived === null ? null : now.outcomes.verified! - before.outcomes.verified!;
+  const unclear = arrived !== null && arrived > 0 && gained! <= 0 && now.outcomes.verified! > 0;
+  const verified = gained === null || unclear ? null : Math.max(0, gained);
   const actions = now.actions && before.actions
     ? now.actions.map((action) => {
         const old = before.actions!.find((item) => item.action_key === action.action_key && item.state === action.state && item.kind === action.kind);

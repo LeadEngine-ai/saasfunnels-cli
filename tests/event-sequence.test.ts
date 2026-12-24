@@ -130,6 +130,18 @@ describe("event sequences", () => {
     expect(split).toMatchObject({ attempts: { recovered: 0 }, ok: false, results: { linkage: { state: "ambiguous" } } });
   });
 
+  it("can't link a failure to retries on two versions", () => {
+    const failed = [event("attempted", 0), event("failed", 1)];
+    const worked = (id: string, second: number) => {
+      const properties = { attempt_id: id, retry_of: "att_1", ...decision() };
+      return [event("attempted", second, properties), event("succeeded", second + 1, properties)];
+    };
+    expect(checkEventSequence([...failed, ...worked("att_2", 2), ...worked("att_3", 4)]))
+      .toMatchObject({ attempts: { ambiguous: 1, recovered: 0 }, results: { linkage: { state: "ambiguous" } } });
+    expect(checkEventSequence([...failed, ...worked("att_2", 2)]))
+      .toMatchObject({ attempts: { ambiguous: 0, recovered: 1 }, ok: true, results: { linkage: { state: "linked" } } });
+  });
+
   it("needs a success after the failure, not at the same moment", () => {
     expect(checkEventSequence([event("attempted", 0), event("failed", 1), event("succeeded", 1)]).attempts).toMatchObject({ completed: 1, recovered: 0 });
   });
