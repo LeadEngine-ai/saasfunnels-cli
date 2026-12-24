@@ -86,11 +86,11 @@ For a one-time purchase inside your own page, such as an assessment, the same co
 
 The built-in checkout is the better choice for most pages: it handles declines, retries and the receipt for you. It's also the only choice for several extras, a free order or offers on the receipt. The generated file says so when a Funnel needs it. `--check` doesn't cover this checkout, so test the page after you change the Funnel.
 
-Check your site first: on your page, `typeof window.saasfunnels.funnels.getCheckout` must be `"function"`. If it isn't, your site can't draw its own checkout yet, so use the built-in one. In Studio, set **Opens when → A page** with the path of the page that draws the checkout, and use the Funnel's placement key there.
+Check your site first: on your page, `typeof window.saasfunnels.funnels.getCheckout` must be `"function"`. If it isn't, your site can't draw its own checkout yet, so use the built-in one. The function is there before the SDK has finished loading, so wait until `window.saasfunnels.funnels.q` is gone before you register the placement. In Studio, set **Opens when → A page** with the path of the page that draws the checkout, and use the Funnel's placement key there.
 
 The first order is paid whenever `receipt` is set: at `confirmed`, and while a follow-up offer is shown or declined. That doesn't mean the buyer has access, so check that on your own server. While the status is `pending`, use `resume()` to check the same order without charging again. Show `message` in every status, because it says why Pay did nothing.
 
-The Funnel's first step must be the offer with the button that buys, or a plain introduction that always leads to it, as in the starter. After the payment, your page can show only one-click, one-time offers and the receipt.
+The Funnel's first step must be the offer with the button that buys, or a plain introduction that always leads to it, as in the starter. After the payment, your page can show only one-click, one-time offers and the receipt, so Yes, No thanks and a failed follow-up must each lead to one of those.
 
 ### Find missing measurement for one action
 
@@ -113,7 +113,7 @@ saasfunnels doctor --coverage --action report.export --funnel-id <funnel_id> --s
 
 This adds separate answers to the event check: whether SaaSFunnels is installed on that site, how the Funnel is connected, and whether it was shown in the last 30 days. One doesn't prove another, and the exit code is still about the events only. `installation.fix` or `change` holds one thing to fix. Fix it, then run the check again.
 
-It suggests installing SaaSFunnels only when you name both the site and the environment, and SaaSFunnels has never been seen in the workspace. If an app already connects through its own server, or anything else could explain it, the answer is `unknown`. Every read is read-only: it never starts a Test, publishes or changes anything. The Studio link is for workspace members, and it's left out in CI or when the Funnel can't be confirmed. Install codes aren't repeated.
+It suggests installing SaaSFunnels only when you name both the site and the environment, and SaaSFunnels has never been seen in the workspace. If an app already connects through its own server, or anything else could explain it, the answer is `unknown`. It can't always see such an app, so the suggestion says to check for one first. Every read is read-only: it never starts a Test, publishes or changes anything. The Studio link is for workspace members, and it's left out in CI or when the Funnel can't be confirmed. Install codes aren't repeated.
 
 ### Check one action and its Test journey
 

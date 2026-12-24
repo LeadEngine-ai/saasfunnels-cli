@@ -92,10 +92,10 @@ describe("doctor --coverage --funnel-id (LEA-2997)", () => {
   });
 
   it("suggests an install only on the named site and environment, for a Funnel it confirmed", async () => {
-    expect((await run()).check.installation.fix).toEqual({ detail: "Add the SaaSFunnels install code to this Test site, then open the site once.", kind: "site", link: settings });
+    expect((await run()).check.installation.fix).toEqual({ detail: "Check whether this site is already connected through your own server. If it is, don't add anything. If it isn't, add the SaaSFunnels install code to this Test site, then open the site once.", kind: "site", link: settings });
     const live = ["--funnel-id", funnelId, "--site", site, "--environment", "production"];
     for (const codes of [[], [code({ status: "disabled" })], [code({ allowed_sites: ["https://example.com", "https://app.example.com:8443"] })]])
-      expect((await run({ args: live, status: status(codes) })).check.installation.fix.detail).toBe("Add this Live site to a SaaSFunnels install code, then put that code on the site.");
+      expect((await run({ args: live, status: status(codes) })).check.installation.fix.detail).toBe("Check whether this site is already connected through your own server. If it is, don't add anything. If it isn't, add this Live site to a SaaSFunnels install code, then put that code on the site.");
     for (const installation of [null, funnel({ funnelId: other })])
       expect((await run({ installation })).check.installation).toMatchObject({ fix: null, funnel: { name: null, state: "unknown" }, shown: [{ state: "unknown" }], studio_url: null });
   });
@@ -140,7 +140,7 @@ describe("doctor --coverage --funnel-id (LEA-2997)", () => {
     const preview = "https://example-git-a-long-branch-name-0123456789-team.vercel.app";
     const asked = { args: ["--funnel-id", funnelId, "--site", `${preview}/pricing?x=1`, "--environment", "test"], status: status([code({ allowed_sites: [preview] })]) };
     const { text } = await run(asked, false);
-    for (const part of ["report.export: every step arrives", `Site: ${preview}\n`, "- Installed on the site: not seen.", '- Funnel "Report offer": unknown.', "- Shown in Test: unknown.", "Fix first: Add the SaaSFunnels install code to this Test site", `\n${settings}\n`, `Studio, for workspace members: ${studio}\n`, "Next: Show the person this one fix"])
+    for (const part of ["report.export: every step arrives", `Site: ${preview}\n`, "- Installed on the site: not seen.", '- Funnel "Report offer": unknown.', "- Shown in Test: unknown.", "Fix first: Check whether this site is already connected through your own server.", `\n${settings}\n`, `Studio, for workspace members: ${studio}\n`, "Next: Show the person this one fix"])
       expect(text).toContain(part);
     const { check, text: json } = await run(asked);
     expect(check.installation.site.address).toBe(preview);

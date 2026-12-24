@@ -82,9 +82,12 @@ function siteAnswer(asked: Asked, reply: unknown, workspaceId: string, now: Date
   if (!asked.environment)
     return answer("unknown", `${accepted} Add --environment test or --environment production before changing anything.`);
   const name = environmentNames[asked.environment];
+  /* Connected apps are only listed for a Funnel an app event opens, and a list
+     that couldn't be read looks empty. So the suggestion always asks first. */
+  const first = "Check whether this site is already connected through your own server. If it is, don't add anything. If it isn't, ";
   return answer("not_seen", `${accepted} SaaSFunnels has never been seen in this workspace.`, null, accepting.length
-    ? `Add the SaaSFunnels install code to this ${name} site, then open the site once.`
-    : `Add this ${name} site to a SaaSFunnels install code, then put that code on the site.`);
+    ? `${first}add the SaaSFunnels install code to this ${name} site, then open the site once.`
+    : `${first}add this ${name} site to a SaaSFunnels install code, then put that code on the site.`);
 }
 
 function shownAnswer(environment: CheckEnvironment, routes: Json[], confirmed: boolean): InstallationCheck["shown"][number] {

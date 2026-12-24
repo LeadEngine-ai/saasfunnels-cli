@@ -117,7 +117,7 @@ const websiteRecheck = "When you come back to a saved draft, read website_connec
 const customCheckout = `Choose the checkout
 Use the built-in checkout unless the founder asks to draw their own, or the purchase belongs inside something their page already draws, such as an assessment. The built-in one handles the card form, extras, receipt, declines and retries, and its layout can change from Studio.
 Before you offer a custom checkout or change the draft for one, check that their site can use it: on their page, typeof window.saasfunnels.funnels.getCheckout must be "function". If it isn't, or you can't check, use the built-in checkout and leave the rest of this section out. Never build a card form or copy the method in.
-A custom checkout needs one inline placement, a price above zero and at most one extra at checkout. The first step is the offer with the button that buys, or a plain introduction whose only button always goes to that offer, as in the starter. The founder's page gives that introduction, so leave the step as it is. Use the built-in checkout when a question or a choice comes before the payment. After the payment it can show only one-click, one-time offers and the receipt, so use the built-in checkout for a subscription or a question there too. For several extras, a free order or offers on the receipt, use the built-in checkout. Tell the founder that a layout change needs a site deploy, while prices, the extra and the follow-up still change in Studio. Keep the Funnel inline: don't set renderer app for this.
+A custom checkout needs one inline placement, a price above zero and at most one extra at checkout. The first step is the offer with the button that buys, or a plain introduction whose only button always goes to that offer, as in the starter. The founder's page gives that introduction, so leave the step as it is. Use the built-in checkout when a question or a choice comes before the payment. After the payment it can show only one-click, one-time offers and the receipt, so use the built-in checkout for a subscription or a question there too. Yes, No thanks and a failed follow-up must each lead to one of those, never end the Funnel early. A failed first payment must not lead to another step. For several extras, a free order or skipped extras offered again on the receipt, use the built-in checkout. Tell the founder that a layout change needs a site deploy, while prices, the extra and the follow-up still change in Studio. Keep the Funnel inline: don't set renderer app for this.
 In Studio, set Opens when → A page, with the website path where the checkout is drawn, and use the draft's placement key on that page. The checkout loads only there, and only after the visitor has accepted tracking.
 
 Draw it
@@ -125,24 +125,40 @@ Draw it
 2. Use getCheckout instead of the inline element from step 3 above, never both on one placement:
 
 ~~~js
-const funnels = window.saasfunnels.funnels;
-const unregister = funnels.registerPlacement("one_time_purchase"); // the placement saved in the draft
-const checkout = await funnels.getCheckout("one_time_purchase").catch(() => null);
-if (!checkout) showUnavailable(); // couldn't load: no Pay button
-else {
-  const draw = () => drawOrder(checkout.getSnapshot());
-  const stop = checkout.subscribe(draw);
-  const unmount = checkout.mountPayment(cardElement); // one empty element that stays on the page
-  draw();
-  // Only when the customer leaves the page:
-  leavePage = () => {
-    stop(); unmount(); checkout.destroy();
-    if (typeof unregister === "function") unregister(); // not a function while the SDK is still loading
+async function openCheckout(placement) { // "one_time_purchase", the placement saved in the draft
+  let left = false, checkout, stop, unmount, unregister;
+  leavePage = () => { // call it when the customer leaves the page
+    if (left) return;
+    left = true;
+    stop?.(); unmount?.(); checkout?.destroy();
+    if (typeof unregister === "function") unregister();
   };
+  // The site's code has getCheckout before the SDK is ready. Wait until its queue, q, is gone.
+  let funnels = window.saasfunnels?.funnels;
+  const deadline = Date.now() + 10_000;
+  while (!left && (!funnels || Array.isArray(funnels.q)) && Date.now() < deadline) {
+    await new Promise((resolve) => setTimeout(resolve, 100));
+    funnels = window.saasfunnels?.funnels; // the SDK replaces it
+  }
+  if (left) return;
+  let opened = null;
+  if (!Array.isArray(funnels?.q) && typeof funnels?.getCheckout === "function") {
+    try {
+      unregister = funnels.registerPlacement(placement);
+      opened = await funnels.getCheckout(placement);
+    } catch {} // shown as unavailable below
+  }
+  if (left) return opened?.destroy();
+  if (!opened) return showUnavailable(); // no Pay button
+  checkout = opened;
+  const draw = () => drawOrder(checkout.getSnapshot());
+  stop = checkout.subscribe(draw);
+  draw();
+  unmount = checkout.mountPayment(cardElement); // one empty element that stays on the page
 }
 ~~~
 
-In React, copy the three files in the react folder of the example at https://app.saasfunnels.com/examples/custom-checkout.zip and show the founder what you add. They need only React and use the SaaSFunnels code already on the site, so don't install it again or add a package. Once the SDK has loaded, call useFunnelCheckoutRuntime(window.saasfunnels.funnels, "one_time_purchase"). The hook registers and removes the placement itself. If you can't get the example, read the same checkout with useSyncExternalStore(checkout.subscribe, checkout.getSnapshot).
+In React, copy the three files in the react folder of the example at https://app.saasfunnels.com/examples/custom-checkout.zip and show the founder what you add. They need only React and use the SaaSFunnels code already on the site, so don't install it again or add a package. Keep the example's wait: call useFunnelCheckoutRuntime(runtime, "one_time_purchase") with runtime null until the queue is gone, then with window.saasfunnels.funnels. The hook registers and removes the placement itself. If you can't get the example, use the wait and cleanup above and read the same checkout with useSyncExternalStore(checkout.subscribe, checkout.getSnapshot).
 3. In every status show state.message when there is one. It says why Pay did nothing, such as a missing email.
 4. ready: show everything in state.terms, with the current total from checkout.formatMoney(terms.totalMinor, terms.currency). Connect the extra to selectBump. Keep Pay off until state.paymentReady is true, also after the total changes. If terms.saveCardForFollowUp is true, ask to keep the card for this order and keep Pay off until the buyer agrees: confirm refuses without saveCard true. On Pay, call confirm({ email, terms: state.terms, saveCard }) with the same terms object the buyer just saw.
 5. follow_up: the first order is already paid. Show state.receipt, then the new terms and price. Yes calls acceptOffer(state.terms) and No thanks calls declineOffer().

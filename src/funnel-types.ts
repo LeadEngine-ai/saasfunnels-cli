@@ -196,6 +196,8 @@ export type FunnelCheckout = {
 
 /** The part of window.saasfunnels.funnels this checkout uses. An older SDK has no getCheckout, and null means it couldn't load. */
 export type FunnelCheckoutRuntime = {
+  /** Still there while the SDK loads. Wait until it's gone and read window.saasfunnels.funnels again before registering. */
+  q?: unknown[];
   registerPlacement(placement: FunnelCheckoutPlacementKey): unknown;
   getCheckout?(placement: FunnelCheckoutPlacementKey): Promise<FunnelCheckout | null>;
 };`;
@@ -230,33 +232,47 @@ function introduces(step: JsonObject) {
     ? next.destination.stepKey : undefined;
 }
 
+/* Skipped extras offered again on the receipt. getCheckout shows only what was
+   paid for, so the buyer would never see them. */
+const sellsOnReceipt = (definition: JsonObject, step: JsonObject) =>
+  (isObject(definition.hostedReoffers) && definition.hostedReoffers.enabled === true) ||
+  stepBlocks(step).some((block) => block.kind === "payment") ||
+  stepButtons(step).some((item) => isObject(item.destination) && item.destination.kind === "action");
+
 /* getCheckout sells only from the step the buyer is on, and after the first
    payment it can show a one-click, one-time offer or the receipt. Any other
-   step would leave a buyer who has paid on "checking your payment". */
+   step, or a route that ends early, would leave a buyer who has paid on
+   "checking your payment" or without their receipt. So every yes, no and
+   failed follow-up has to lead to one of those two. */
 function stepReason(definition: JsonObject, steps: JsonObject[], payment: JsonObject) {
   const find = (stepKey: unknown) => steps.find((step) => step.key === stepKey);
   const entry = find(definition.entryStepKey);
   const first = buyButton(entry && introduces(entry) ? find(introduces(entry)) : entry, payment);
   if (!first) return "its first step isn't the offer, or a plain introduction that leads straight to it";
   if (steps.some((step) => stepBlocks(step).includes(payment) && asks(step))) return "the payment step asks a question";
+  /* Nothing is paid yet, so there's no receipt to show on another step. A
+     first payment that fails and ends there, as in the starter, is fine. */
+  if (isObject(first.onFailure) && first.onFailure.kind === "step") return "a failed first payment leads to another step";
   const unsupported = "a step after the payment isn't a one-click, one-time offer or the receipt";
   const next: unknown[] = [first.onSuccess];
   const seen = new Set<JsonObject>();
-  for (const [index, destination] of next.entries()) {
-    if (!isObject(destination) || destination.kind !== "step") {
-      if (index === 0) return unsupported;
-      continue;
-    }
+  for (const destination of next) {
+    if (!isObject(destination)) return unsupported;
+    if (destination.kind !== "step") return "it can end after the payment without showing the receipt";
     const step = find(destination.stepKey);
     if (!step) return unsupported;
-    if (step.purpose === "confirmation" || seen.has(step)) continue;
+    if (seen.has(step)) continue;
     seen.add(step);
+    if (step.purpose === "confirmation") {
+      if (sellsOnReceipt(definition, step)) return "it offers something on the receipt";
+      continue;
+    }
     const offer = stepBlocks(step)
       .filter((block) => block.kind === "payment" && block.purpose === "pay_once" && block.oneClick === true)
       .map((block) => buyButton(step, block)).find(Boolean);
     const [decline, another] = stepButtons(step).filter((item) => item.intent === "decline_offer");
-    if (!offer || !isObject(offer.onFailure) || offer.onFailure.kind !== "step" || !decline || another || routed(decline)) return unsupported;
-    next.push(offer.onSuccess, decline.destination);
+    if (!offer || !decline || another || routed(decline)) return unsupported;
+    next.push(offer.onSuccess, decline.destination, offer.onFailure);
   }
   return undefined;
 }

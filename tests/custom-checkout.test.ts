@@ -2,7 +2,7 @@ import { mkdtemp, readFile, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import ts from "typescript";
-import { describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { runSaaSFunnelsCli } from "../src/cli.ts";
 import { funnelTypesSource } from "../src/funnel-types.ts";
@@ -13,7 +13,10 @@ const payment = { actionRef: { bindingKey: "buy" }, guestCheckout: true, key: "p
 const buy = (bindingKey: string, stepKey: string) => ({ destination: { actionRef: { bindingKey }, kind: "action", onFailure: { kind: "step", stepKey: "receipt" }, onSuccess: { kind: "step", stepKey } }, key: bindingKey });
 const no = { destination: { kind: "step", stepKey: "receipt" }, intent: "decline_offer", key: "no_thanks" };
 const addOn = { actionRef: { bindingKey: "add" }, key: "add_on_payment", kind: "payment", oneClick: true, purpose: "pay_once" };
-const offer = { content: [], key: "offer", navigation: [buy("buy", "add_on")], purpose: "offer" };
+const control = { kind: "terminal", outcome: "control" };
+/* As in the starter: a failed first payment ends there. */
+const firstBuy = (stepKey: string, onFailure: object = control) => ({ ...buy("buy", stepKey), destination: { ...buy("buy", stepKey).destination, onFailure } });
+const offer = { content: [], key: "offer", navigation: [firstBuy("add_on")], purpose: "offer" };
 const checkout = { content: [payment], key: "checkout", navigation: [], purpose: "offer" };
 const followUp = { content: [addOn], key: "add_on", navigation: [buy("add", "receipt"), no], purpose: "offer" };
 const see = { destination: { kind: "step", stepKey: "offer" }, intent: "continue", key: "see_offer" };
@@ -100,11 +103,25 @@ export async function pay() {
       ...[
         { ...followUp, content: [{ ...addOn, purpose: "start_subscription" }] }, { ...followUp, navigation: [buy("add", "receipt")] }, { ...followUp, navigation: [...followUp.navigation, buy("other", "receipt")] },
         { ...followUp, navigation: [buy("add", "receipt"), { ...no, destination: { kind: "step", stepKey: "question" } }] }, { ...followUp, content: [] },
-        { ...followUp, navigation: [{ ...buy("add", "receipt"), destination: { ...buy("add", "receipt").destination, onFailure: { kind: "terminal", outcome: "control" } } }, no] },
+        { ...followUp, navigation: [{ ...buy("add", "receipt"), destination: { ...buy("add", "receipt").destination, onFailure: { kind: "step", stepKey: "question" } } }, no] },
+        { ...followUp, navigation: [{ ...buy("add", "receipt"), destination: { ...buy("add", "receipt").destination, onFailure: undefined } }, no] },
       ].map((step): [object, string] => [
         purchase({}, { steps: [offer, checkout, step, { content: [], key: "question", navigation: [] }, receipt] }),
         "a step after the payment isn't a one-click, one-time offer or the receipt",
       ]),
+      ...[
+        [{ ...offer, navigation: [{ ...firstBuy("add_on"), destination: { ...firstBuy("add_on").destination, onSuccess: control } }] }, followUp],
+        ...["onSuccess", "onFailure"].map((route) => [offer, { ...followUp, navigation: [{ ...buy("add", "receipt"), destination: { ...buy("add", "receipt").destination, [route]: control } }, no] }]),
+        [offer, { ...followUp, navigation: [buy("add", "receipt"), { ...no, destination: control }] }],
+      ].map(([first, second]): [object, string] => [purchase({}, { steps: [first, checkout, second, receipt] }), "it can end after the payment without showing the receipt"]),
+      ...["offer", "receipt"].map((stepKey): [object, string] => [
+        purchase({}, { steps: [{ ...offer, navigation: [firstBuy("add_on", { kind: "step", stepKey })] }, checkout, followUp, receipt] }), "a failed first payment leads to another step",
+      ]),
+      ...[
+        purchase({}, { hostedReoffers: { enabled: true, maxOffers: 2 } }),
+        purchase({}, { steps: [offer, checkout, followUp, { ...receipt, content: [{ ...addOn, key: "reoffer_add_on_payment" }], navigation: [{ ...buy("add", "receipt"), key: "reoffer_add_on" }] }] }),
+        purchase({}, { steps: [offer, checkout, followUp, { ...receipt, navigation: [buy("add", "receipt")] }] }),
+      ].map((definition): [object, string] => [definition, "it offers something on the receipt"]),
     ];
     for (const [definition, reason] of reasons) {
       const source = funnelTypesSource(definition, id);
@@ -113,12 +130,15 @@ export async function pay() {
     }
   });
 
-  it("accepts a purchase with no follow-up, and one that offers something else after a no", () => {
+  it("accepts a purchase with no follow-up, and one that offers something else after a no or a failure", () => {
     const downsell = { ...followUp, content: [{ ...addOn, actionRef: { bindingKey: "less" } }], key: "downsell", navigation: [buy("less", "receipt"), no] };
     for (const steps of [
-      [{ ...offer, navigation: [buy("buy", "receipt")] }, checkout, receipt],
+      [{ ...offer, navigation: [firstBuy("receipt")] }, checkout, receipt],
+      /* The starter's receipt: a link and a way back, and nothing to buy. */
+      [offer, checkout, followUp, { ...receipt, navigation: [{ destination: { kind: "link", url: "https://example.com" }, intent: "continue", key: "open" }, { destination: { kind: "terminal", outcome: "completed" }, intent: "finish", key: "back" }] }],
+      [offer, checkout, { ...followUp, navigation: [{ ...buy("add", "receipt"), destination: { ...buy("add", "receipt").destination, onFailure: { kind: "step", stepKey: "downsell" } } }, no] }, downsell, receipt],
       [offer, checkout, { ...followUp, navigation: [buy("add", "receipt"), { ...no, destination: { kind: "step", stepKey: "downsell" } }] }, downsell, receipt],
-    ]) expect(funnelTypesSource(purchase({}, { steps }), id)).toContain('FunnelCheckoutPlacementKey = "one_time_purchase"');
+    ]) expect(funnelTypesSource(purchase({}, { hostedReoffers: { enabled: false, maxOffers: 2 }, steps }), id)).toContain('FunnelCheckoutPlacementKey = "one_time_purchase"');
   });
 
   it("accepts the starter's plain introduction and says what the site and Studio need", () => {
@@ -144,7 +164,7 @@ describe("guidance for a checkout the page draws (LEA-3015)", () => {
   it("starts from the built-in checkout and says when to choose the other", () => {
     for (const part of ["Use the built-in checkout unless the founder asks to draw their own", "at most one extra at checkout",
       'typeof window.saasfunnels.funnels.getCheckout must be "function"', "Keep the Funnel inline: don't set renderer app", "Opens when → A page", "use the draft's placement key on that page", "checkout.formatMoney(",
-      "never both on one placement", 'if (typeof unregister === "function") unregister();', "https://app.saasfunnels.com/examples/custom-checkout.zip", 'useFunnelCheckoutRuntime(window.saasfunnels.funnels, "one_time_purchase")', "don't install it again or add a package"]) expect(text).toContain(part);
+      "never both on one placement", "Yes, No thanks and a failed follow-up must each lead to one of those", "skipped extras offered again on the receipt, use the built-in checkout", "https://app.saasfunnels.com/examples/custom-checkout.zip", 'useFunnelCheckoutRuntime(runtime, "one_time_purchase") with runtime null until the queue is gone', "don't install it again or add a package"]) expect(text).toContain(part);
   });
 
   it("keeps paid, access and uncertain apart", () => {
@@ -152,6 +172,79 @@ describe("guidance for a checkout the page draws (LEA-3015)", () => {
       "confirm refuses without saveCard true", "a plain introduction whose only button always goes to that offer", "only when the founder's own server says this buyer has access",
       "pending means nobody knows yet", "it isn't proof that nothing was charged", "It checks the same order and never charges again",
       "with the same terms object the buyer just saw", "give access, charge or refund"]) expect(text).toContain(part);
+  });
+
+  describe("the sample, run as written", () => {
+    afterEach(() => { vi.useRealTimers(); });
+    const sample = text.split("Draw it")[1]!.match(/~~~js\n([\s\S]*?)~~~/)![1]!;
+    /** The page around the sample. Its site starts with the loader, which queues every call and has getCheckout too. */
+    function page() {
+      vi.useFakeTimers();
+      const calls: string[] = [];
+      const loader: Record<string, unknown> = { q: [], getCheckout: () => { calls.push("queued getCheckout"); return new Promise(() => {}); }, registerPlacement: () => { calls.push("queued registerPlacement"); return loader; } };
+      const site: { saasfunnels?: { funnels: object } } = { saasfunnels: { funnels: loader } };
+      const checkout = {
+        destroy: () => calls.push("destroy"), getSnapshot: () => "state", mountPayment: () => { calls.push("mount"); return () => calls.push("unmount"); },
+        subscribe: () => { calls.push("subscribe"); return () => calls.push("unsubscribe"); },
+      };
+      let load: (value: unknown) => void = () => {};
+      const sdk = { getCheckout: (key: string) => { calls.push(`getCheckout ${key}`); return new Promise((resolve) => { load = resolve; }); }, registerPlacement: (key: string) => { calls.push(`register ${key}`); return () => calls.push("unregister"); } };
+      const { leave, open } = new Function("window", "drawOrder", "showUnavailable", "cardElement", `let leavePage;\n${sample}\nreturn { leave: () => leavePage(), open: openCheckout };`)(
+        site, (state: string) => calls.push(`draw ${state}`), () => calls.push("unavailable"), {}) as { leave(): void; open(key: string): Promise<void> };
+      return { calls, checkout, finish: (value: unknown) => load(value), leave, open, ready: () => { site.saasfunnels = { funnels: sdk }; }, site };
+    }
+
+    it("registers nothing until the loader's queue is gone, and cleans up once", async () => {
+      const { calls, checkout, finish, leave, open, ready } = page();
+      const opened = open("one_time_purchase");
+      await vi.advanceTimersByTimeAsync(500);
+      expect(calls).toEqual([]);
+      ready();
+      await vi.advanceTimersByTimeAsync(100);
+      expect(calls).toEqual(["register one_time_purchase", "getCheckout one_time_purchase"]);
+      finish(checkout);
+      await opened;
+      expect(calls.slice(2)).toEqual(["subscribe", "draw state", "mount"]);
+      leave();
+      leave();
+      expect(calls.slice(5)).toEqual(["unsubscribe", "unmount", "destroy", "unregister"]);
+    });
+
+    it("leaves nothing behind when the customer leaves while it loads", async () => {
+      const waiting = page();
+      const never = waiting.open("one_time_purchase");
+      waiting.leave();
+      waiting.ready();
+      await vi.advanceTimersByTimeAsync(200);
+      await never;
+      expect(waiting.calls).toEqual([]);
+      const late = page();
+      late.ready();
+      const opened = late.open("one_time_purchase");
+      late.leave();
+      late.finish(late.checkout);
+      await opened;
+      expect(late.calls).toEqual(["register one_time_purchase", "getCheckout one_time_purchase", "unregister", "destroy"]);
+    });
+
+    it("shows no Pay button when the SDK never loads, is too old or can't open the checkout", async () => {
+      const stuck = page();
+      const opened = stuck.open("one_time_purchase");
+      await vi.advanceTimersByTimeAsync(10_100);
+      await opened;
+      expect(stuck.calls).toEqual(["unavailable"]);
+      const old = page();
+      old.site.saasfunnels = { funnels: { registerPlacement: () => old.calls.push("register") } };
+      await old.open("one_time_purchase");
+      expect(old.calls).toEqual(["unavailable"]);
+      const failed = page();
+      failed.ready();
+      const none = failed.open("one_time_purchase");
+      failed.finish(null);
+      await none;
+      failed.leave();
+      expect(failed.calls.slice(2)).toEqual(["unavailable", "unregister"]);
+    });
   });
 
   it("stays out of other starters and appears once in an installed playbook", async () => {
