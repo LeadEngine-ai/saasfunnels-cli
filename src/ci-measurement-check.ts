@@ -7,7 +7,7 @@ import { dirname, join } from "node:path";
 import { z } from "zod";
 
 import type { AgentCommandRunner } from "./agent-mcp.js";
-import { actionPattern, discoverMeasurement, scannedSteps, type MeasurementScan, type ScannedStep } from "./measurement-scan.js";
+import { actionPattern, discoverMeasurement, MAX_SCANNED_EVENTS, scannedSteps, type MeasurementScan, type ScannedStep } from "./measurement-scan.js";
 
 export const MEASUREMENT_LIST_PATH = ".saasfunnels/measurement.json";
 export const MEASUREMENT_LIST_VERSION = "measurement-list-2026-12-24.1";
@@ -82,7 +82,7 @@ export function approvedAction(scan: MeasurementScan, usedBy: string[]): Approve
 }
 
 export function compareAction(approved: ApprovedAction, scan: MeasurementScan): MeasurementChange[] {
-  const now = approvedAction(scan, []);
+  const now = { ...approvedAction(scan, []), truncated: scan.events.length >= MAX_SCANNED_EVENTS };
   const known = new Set(approved.events.map((event) => event.event_name));
   return approved.events.flatMap((event): MeasurementChange[] => {
     const files = [...new Set(event.places.map((place) => place.file))];
@@ -112,6 +112,8 @@ export function compareAction(approved: ApprovedAction, scan: MeasurementScan): 
     const hidden = scan.unknown.filter((item) => (item.step === null || item.step === event.step) &&
       (item.files.some((file) => files.includes(file)) || !approved.unknown.some((old) =>
         old.code === item.code && old.step === item.step && item.files.every((file) => old.files.includes(file)))));
+    if (now.truncated)
+      return [change("unclear", "It might still be sent. This action has more events than the check can list.")];
     if (hidden.length)
       return [change("unclear", `It might still be sent. ${hidden[0]!.detail}`, hidden[0]!.files.length ? hidden[0]!.files : files)];
     const renamed = now.events.filter((item) => item.step === event.step && !known.has(item.event_name));

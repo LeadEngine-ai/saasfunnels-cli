@@ -121,6 +121,18 @@ describe("ci measurement-check (LEA-3005)", () => {
     expect(data.changes.every((item: any) => item.kind === "unclear")).toBe(true);
   });
 
+  it("doesn't call it lost when there are more events than it can list", async () => {
+    const cwd = await app();
+    const many = Array.from({ length: 45 }, (_, index) => `
+export async function start${index}(account: string, attemptId: string) {
+  await track("report_export_attempted", account, { attemptId });
+}`).join("\n");
+    await write(cwd, { "server/more.ts": `import { track } from "@/server/analytics";\n${many}` });
+    const { data } = await run(cwd, base);
+    expect(data.verdict).toBe("unclear");
+    expect(data.changes.filter((item: any) => item.warning)).toEqual([]);
+  });
+
   it("tells a renamed event from a missing one", async () => {
     const cwd = await app();
     await write(cwd, { "server/reports.ts": route(`await track("report_export_completed", account, { attemptId });`) });

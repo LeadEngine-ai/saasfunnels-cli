@@ -77,7 +77,8 @@ const lookupName = /^(?:has|includes|indexOf|literal|enum|eq|neq|in|get|set|add|
 const helperName = /^(?:get|list|format|parse|map|render|is|has|can|should|use)(?=[A-Z_]|$)/;
 const gateName = /^(?:has|can|is|check|require|assert|enforce|plan|within|over|exceeds)\w*(?:Allow|Access|Plan|Limit|Quota|Feature|Entitle|Upgrade)|^(?:can)[A-Z]/;
 const httpHandler = /^(?:GET|POST|PUT|PATCH|DELETE|default|handler|action)$/;
-const cap = 40;
+export const MAX_SCANNED_EVENTS = 40;
+const cap = MAX_SCANNED_EVENTS;
 
 /* ---------- Words ---------- */
 
