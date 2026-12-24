@@ -76,6 +76,23 @@ saasfunnels funnels types <funnel_id> --check src/funnel-types.ts --json
 
 This reads the draft and never uploads or overwrites the file. Exit 0 means the recorded bindings match. Copy and targeting can change without changing these bindings. Exit 1 lists the placement, components, fields or actions to review. Exit 2 means the check lacks evidence, including older files without a binding snapshot. Use the app version you shipped to establish a baseline. Generating both files from the new draft cannot establish support. Always confirm the running app in Test.
 
+### Check one action and its Test journey
+
+```bash
+saasfunnels events sample --sequence > report-export.json      # an export that times out, then works
+saasfunnels events validate --sequence report-export.json --json
+```
+
+This checks the file on your computer: order, duplicates, resends, account and attempt IDs, and fields that would be blanked. It returns separate results for local validity, receipt, retry, outcome and linkage. Receipt is always `not_checked` here, and a retry or outcome is `simulated`. Exit 0 means the sequence is valid, 1 means it needs fixing, and 2 means the file couldn't be read.
+
+```bash
+saasfunnels funnels verify <funnel_id> --environment test --json > before.json
+# finish one Test visit
+saasfunnels funnels verify <funnel_id> --environment test --since before.json --expect expected.json --json
+```
+
+This reads counts for one published version in Test. It never falls back to Live, sends an event or completes a step. With `--since` it reports only what's new, and it confirms a retry only when exactly one visit can explain it. Exit 0 means the visit or your expectation was confirmed, 1 means it wasn't, and 2 means the check couldn't run or the answer wasn't for this workspace, Funnel, version or Test.
+
 ### Plans and pricing
 
 ```bash

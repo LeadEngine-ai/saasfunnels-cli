@@ -14,6 +14,7 @@ import { buildCatalogSyncPlan, catalogPricesFromDrift, type CatalogDrift } from 
 import { runGuidedSetup, submitApprovedSetupPlans, safeRepositoryKey } from "./setup-run.js";
 import { mkdir, readFile, writeFile } from "node:fs/promises";
 import {
+  exampleExportEvents,
   getDeveloperToolAgentHandoffArtifacts,
   getDeveloperToolSourceContract,
   validateDeveloperToolEventPayload,
@@ -62,6 +63,8 @@ import {
 } from "./agent-mcp.js";
 import { checkFunnelBinding, funnelTypesSource } from "./funnel-types.js";
 import { setUpCiCatalogSync } from "./ci-catalog-sync.js";
+import { checkEventSequence, SequenceFileError } from "./event-sequence.js";
+import { buildTestJourney, readExpectation, TestJourneyError } from "./test-journey.js";
 
 type CliEnv = Record<string, string | undefined>;
 
@@ -118,6 +121,11 @@ const pathValuedKeys = new Set([
   "path",
   "repositoryPath",
 ]);
+
+// Workspace, Funnel and version IDs aren't secrets, and a saved report is
+// compared by them. Only a real UUID is kept; anything else is redacted.
+const idValuedKeys = new Set(["funnel_id", "funnel_version_id", "workspace_id"]);
+const uuidPattern = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
 
 // Flags that never take a value, so `--json setup` keeps `setup` as a word.
 const booleanFlags = new Set(["json", "help", "version", "no-browser", "no-mcp", "non-interactive", "resume", "send", "dry-run", "yes", "force"]);
@@ -185,7 +193,9 @@ function result(exitCode: number, stdout = "", stderr = ""): SaaSFunnelsCliResul
  */
 function redactStructured(value: unknown, key?: string): unknown {
   if (typeof value === "string") {
-    return key && pathValuedKeys.has(key) ? value : redactOutput(value);
+    return key && (pathValuedKeys.has(key) || (idValuedKeys.has(key) && uuidPattern.test(value)))
+      ? value
+      : redactOutput(value);
   }
   if (Array.isArray(value)) {
     return value.map((item) => redactStructured(item, key));
@@ -223,7 +233,9 @@ Usage:
   ${SAASFUNNELS_CLI_NAME} init [--api-base-url <url>] [--force]
   ${SAASFUNNELS_CLI_NAME} agent install --target codex|claude-code|cursor|markdown [--endpoint <url>] [--no-mcp]
   ${SAASFUNNELS_CLI_NAME} events validate <file> [--source direct|posthog|segment] [--json]
+  ${SAASFUNNELS_CLI_NAME} events validate --sequence <file> [--json]
   ${SAASFUNNELS_CLI_NAME} events sample [--source direct|posthog|segment] [--json]
+  ${SAASFUNNELS_CLI_NAME} events sample --sequence [--json]
   ${SAASFUNNELS_CLI_NAME} events send-test [--file <file>] [--json]
   ${SAASFUNNELS_CLI_NAME} features setup [--root <paths>] [--exclude <paths>] [--accept <ids|all>] [--reject <ids>] [--map <id=key>] [--manifest-only] [--apply] [--json]
   ${SAASFUNNELS_CLI_NAME} features check --feature <key> --account-id <uuid> [--environment test] [--json]
@@ -241,6 +253,7 @@ Usage:
   ${SAASFUNNELS_CLI_NAME} readiness [--json]
   ${SAASFUNNELS_CLI_NAME} verify [--event <file>] [--catalog <file>] [--live] [--json]
   ${SAASFUNNELS_CLI_NAME} funnels types <funnel_id> [--out <path> | --check <installed-types-path> [--json]]
+  ${SAASFUNNELS_CLI_NAME} funnels verify <funnel_id> --environment test [--version-id <id>] [--expect <file>] [--since <saved.json>] [--json]
   ${SAASFUNNELS_CLI_NAME} mcp serve [--enable-send-test-event]
 
 Environment:
@@ -850,6 +863,7 @@ async function commandEventsValidate(
   flags: ParsedArgs["flags"],
   options: SaaSFunnelsCliOptions,
 ) {
+  if ("sequence" in flags) return commandEventSequence(args, flags, options);
   const filePath = args[0];
   if (!filePath)
     return result(
@@ -878,7 +892,48 @@ async function commandEventsValidate(
   );
 }
 
+/* Several events for one action, checked on this computer (LEA-2999). */
+async function commandEventSequence(
+  args: string[],
+  flags: ParsedArgs["flags"],
+  options: SaaSFunnelsCliOptions,
+) {
+  const path = flagString(flags, "sequence");
+  if (!path || args.length)
+    return result(2, "", `Usage: ${SAASFUNNELS_CLI_NAME} events validate --sequence <file> [--json]\n`);
+  let report: ReturnType<typeof checkEventSequence>;
+  try {
+    report = checkEventSequence(await readJsonFile(path, options));
+  } catch (error) {
+    const message = error instanceof SequenceFileError ? error.message : `Couldn't read ${path} as JSON.`;
+    return jsonMode(flags) ? jsonResult(2, { error: message, ok: false }) : result(2, "", `${message}\n`);
+  }
+  if (jsonMode(flags)) return jsonResult(report.ok ? 0 : 1, report);
+  return result(report.ok ? 0 : 1, checkText(
+    report.ok ? `OK: ${report.events.length} events checked.` : "This sequence needs fixing.",
+    report.results,
+    report.issues.map((issue) => `${issue.event_index === undefined ? "" : `Event ${issue.event_index + 1}: `}${issue.message}`),
+    report.next_check,
+  ));
+}
+
+function checkText(header: string, results: Record<string, { detail: string; state: string }>, notes: string[], next: string) {
+  const words = (value: string) => value.replace(/_/g, " ");
+  return [
+    header,
+    ...Object.entries(results).map(([name, check]) => `- ${words(name)}: ${words(check.state)}. ${check.detail}`),
+    ...(notes.length ? ["", ...notes.map((note) => `- ${note}`)] : []),
+    "",
+    `Next: ${next}`,
+    "",
+  ].join("\n");
+}
+
 function commandEventsSample(flags: ParsedArgs["flags"]) {
+  if ("sequence" in flags) {
+    const sample = { action: "report.export", expect: { recovered: 1, total: 1 }, events: exampleExportEvents() };
+    return result(0, `${JSON.stringify(sample, null, 2)}\n`);
+  }
   const source = sourceFlag(flags);
   const contract = getDeveloperToolSourceContract(source);
 
@@ -991,6 +1046,55 @@ async function developerGet(
   return body as { data?: Record<string, unknown>; ok?: boolean };
 }
 
+/* What a published version really recorded in Test (LEA-2999). */
+async function commandFunnelVerify(
+  funnelId: string | undefined,
+  flags: ParsedArgs["flags"],
+  options: SaaSFunnelsCliOptions,
+) {
+  const stop = (message: string) =>
+    jsonMode(flags) ? jsonResult(2, { error: message, ok: false }) : result(2, "", `${message}\n`);
+  if (!funnelId || !uuidPattern.test(funnelId)) return stop("Pass a Funnel ID. Copy it from the Funnel's Studio link.");
+  if (flagString(flags, "environment") !== "test") return stop("Add --environment test. This check reads Test only.");
+  const versionId = flagString(flags, "version-id");
+  if ("version-id" in flags && (!versionId || !uuidPattern.test(versionId))) return stop("--version-id needs a published version's ID.");
+  const file = async (name: string) => {
+    if (!(name in flags)) return undefined;
+    const path = flagString(flags, name);
+    if (!path) throw new TestJourneyError(`--${name} needs a file.`);
+    return readJsonFile(path, options).catch(() => {
+      throw new TestJourneyError(`Couldn't read ${path} as JSON.`);
+    });
+  };
+  try {
+    const expected = await file("expect");
+    const expect = expected === undefined ? undefined : readExpectation(expected);
+    const since = await file("since");
+    const workspace = await developerGet("/api/developer-tools/workspace", flags, options);
+    const workspaceId = workspace.data?.workspace_id;
+    if (typeof workspaceId !== "string" || !workspaceId) return stop("SaaSFunnels didn't confirm the workspace for this key.");
+    const wanted = flagString(flags, "workspace-id");
+    if (wanted && wanted !== workspaceId) return stop("This key belongs to another workspace.");
+    const query = new URLSearchParams({ environment: "test", ...(versionId ? { funnel_version_id: versionId } : {}) });
+    const body = await developerGet(`/api/developer-tools/funnels/${funnelId}/test-journey?${query}`, flags, options);
+    const report = buildTestJourney({ body, expect, funnelId, now: new Date(), since, versionId, workspaceId });
+    const code = report.ok ? 0 : 1;
+    if (jsonMode(flags)) return jsonResult(code, report);
+    const release = report.release ? `version ${report.release.version_number}` : "no published version";
+    return result(code, checkText(
+      `${report.funnel.name ?? "Funnel"}, ${release}, Test: ${report.ok ? "OK" : "not confirmed"}`,
+      report.results,
+      [
+        ...(report.newer_release ? [`Version ${report.newer_release} is newer than the one you checked.`] : []),
+        ...(report.expected?.differences ?? []),
+      ],
+      report.next_check,
+    ));
+  } catch (error) {
+    return stop(error instanceof Error ? error.message : "The Test check couldn't run.");
+  }
+}
+
 /* Types for a Funnel the app draws itself (LEA-2328). */
 async function commandFunnels(
   args: string[],
@@ -998,9 +1102,10 @@ async function commandFunnels(
   options: SaaSFunnelsCliOptions,
 ) {
   const [subcommand, funnelId] = args;
+  if (subcommand === "verify") return commandFunnelVerify(funnelId, flags, options);
   const check = flagString(flags, "check");
   if (subcommand !== "types" || !funnelId || ("check" in flags && (!check || "out" in flags)))
-    return result(1, "", `Usage: ${SAASFUNNELS_CLI_NAME} funnels types <funnel_id> [--out <path> | --check <installed-types-path> [--json]]\n`);
+    return result(1, "", `Usage: ${SAASFUNNELS_CLI_NAME} funnels types <funnel_id> [--out <path> | --check <installed-types-path> [--json]]\n       ${SAASFUNNELS_CLI_NAME} funnels verify <funnel_id> --environment test [--json]\n`);
   if (!/^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(funnelId))
     return result(1, "", "That isn't a Funnel ID. Copy it from the Funnel's Studio link.\n");
   const body = await developerGet(`/api/developer-tools/funnels/${funnelId}/definition`, flags, options);
