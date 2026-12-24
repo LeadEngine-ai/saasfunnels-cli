@@ -941,7 +941,7 @@ function isIdentifierKey(key2) {
   return /^(account_id|account_key|workspace_id)$/i.test(key2);
 }
 function isBusinessMetadataKey(key2) {
-  return /^(feature_key|is_key_feature|product_key|metric_key)$/i.test(key2);
+  return /^(feature_key|is_key_feature|product_key|metric_key|current_package_key)$/i.test(key2);
 }
 function isSensitiveKey(key2, options) {
   if (options.preserveIdentifierValues && isIdentifierKey(key2)) return false;
