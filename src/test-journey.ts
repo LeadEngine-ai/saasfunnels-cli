@@ -108,13 +108,16 @@ export function buildTestJourney(input: {
     : recorded
       ? { detail: `${journeys} Test visit${journeys === 1 ? "" : "s"} arrived ${scope}.`, state: "observed" }
       : { detail: `No Test visit arrived ${scope}.`, state: "not_observed" };
+  /* The server moves a reversed outcome out of verified, so never subtract it
+     again. */
   const { reversed, verified } = evidence.outcomes;
+  const undone = reversed ? `${reversed} outcome${reversed === 1 ? " was" : "s were"} reversed ${scope}.` : "";
   const outcome: Check = verified === null
     ? { detail: "Outcomes couldn't be read.", state: "unknown" }
-    : verified > (reversed ?? 0)
-      ? { detail: `${verified - (reversed ?? 0)} confirmed outcome${verified - (reversed ?? 0) === 1 ? "" : "s"} ${scope}.`, state: "confirmed" }
-      : verified > 0
-        ? { detail: `Every outcome ${scope} was reversed.`, state: "reversed" }
+    : verified > 0
+      ? { detail: [`${verified} confirmed outcome${verified === 1 ? "" : "s"} ${scope}.`, undone].filter(Boolean).join(" "), state: "confirmed" }
+      : undone
+        ? { detail: `${undone} None ${before ? "is known to be newly confirmed" : "is still confirmed"}.`, state: "reversed" }
         : { detail: `No outcome was confirmed ${scope}. A click or an answer isn't an outcome.`, state: "not_confirmed" };
   const retry = retryCheck(evidence);
   /* An earlier visit can still move on after the saved check, so even one new
@@ -148,6 +151,8 @@ function savedReport(value: unknown, base: { funnel: { funnel_id: string }; rele
   return saved;
 }
 
+const add = ({ reversed, verified }: Evidence["outcomes"]) => (verified === null || reversed === null ? null : verified + reversed);
+
 /** Only what's new. A count that went down means the 30 days moved on. */
 function subtract(now: Evidence, before: Evidence): Evidence {
   const less = (a: number | null, b: number | null) => {
@@ -156,6 +161,11 @@ function subtract(now: Evidence, before: Evidence): Evidence {
     return a - b;
   };
   const step = (key: string) => before.steps.find((item) => item.step_key === key);
+  /* A reversal moves an earlier outcome from verified to reversed. That isn't
+     an old saved check, and it isn't a new success either. */
+  const reversed = less(now.outcomes.reversed, before.outcomes.reversed);
+  const known = less(add(now.outcomes), add(before.outcomes));
+  const verified = known === null ? null : Math.max(0, now.outcomes.verified! - before.outcomes.verified!);
   const actions = now.actions && before.actions
     ? now.actions.map((action) => {
         const old = before.actions!.find((item) => item.action_key === action.action_key && item.state === action.state && item.kind === action.kind);
@@ -168,7 +178,7 @@ function subtract(now: Evidence, before: Evidence): Evidence {
     answers_submitted: less(now.answers_submitted, before.answers_submitted),
     displays: less(now.displays, before.displays),
     journeys: less(now.journeys, before.journeys),
-    outcomes: { reversed: less(now.outcomes.reversed, before.outcomes.reversed), verified: less(now.outcomes.verified, before.outcomes.verified) },
+    outcomes: { reversed, verified },
     problems: less(now.problems, before.problems),
     steps: now.steps.map((item) => ({
       ...item,
@@ -215,6 +225,6 @@ function nextCheck(input: { before: boolean; expected: { matched: boolean } | nu
   if (input.expected?.matched) return "This matches what you expected in Test. It says nothing about Live.";
   if (input.retry.state === "ambiguous")
     return 'To check the retry, ask your agent for get_funnel_results with environment "test". Its recoveries follow each visit.';
-  if (input.outcome.state === "not_confirmed") return "Finish the action in Test and check that your server or Stripe reports the result.";
+  if (["not_confirmed", "reversed"].includes(input.outcome.state)) return "Finish the action in Test and check that your server or Stripe reports the result.";
   return "Compare the differences with your Test visit, fix one thing, then test again.";
 }

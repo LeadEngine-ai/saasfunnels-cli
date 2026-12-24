@@ -110,10 +110,45 @@ describe("funnels verify", () => {
     expect(again).toMatchObject({ code: 2, report: { error: expect.stringContaining("hides a step or action key") } });
   });
 
-  it("keeps unread evidence unknown and reversed outcomes unconfirmed", async () => {
+  it("keeps unread evidence unknown", async () => {
     expect((await verify(journey({ actions: null, journeys: 1, outcomes: { reversed: null, verified: null } }))).report.results)
       .toMatchObject({ confirmed_outcome: { state: "unknown" }, successful_retry: { state: "unknown" } });
-    expect((await verify(journey({ journeys: 1, outcomes: { reversed: 1, verified: 1 } }))).report.results.confirmed_outcome.state).toBe("reversed");
+  });
+
+  // The server counts each outcome once: verified or reversed, never both.
+  it.each([
+    ["every outcome was reversed", { reversed: 4, verified: 0 }, "reversed", "4 outcomes were reversed"],
+    ["one is still confirmed", { reversed: 1, verified: 1 }, "confirmed", "1 confirmed outcome in the last 30 days. 1 outcome was reversed"],
+    ["more were reversed than kept", { reversed: 5, verified: 2 }, "confirmed", "2 confirmed outcomes"],
+    ["nothing happened", { reversed: 0, verified: 0 }, "not_confirmed", "No outcome was confirmed"],
+  ])("counts a reversed outcome once when %s", async (_name, outcomes, state, detail) => {
+    const { report } = await verify(journey({ journeys: 5, outcomes }));
+    expect(report.evidence.outcomes).toEqual(outcomes);
+    expect(report.results.confirmed_outcome).toEqual({ detail: expect.stringContaining(detail), state });
+  });
+
+  it.each([
+    ["an earlier outcome was reversed", [1, 0], [0, 1], [0, 1], "reversed"],
+    ["one of several was reversed", [3, 1], [2, 2], [0, 1], "reversed"],
+    ["one was reversed and another arrived", [1, 0], [1, 1], [0, 1], "reversed"],
+    ["one was reversed and two arrived", [1, 0], [2, 1], [1, 1], "confirmed"],
+    ["a new one arrived after old reversals", [0, 4], [1, 4], [1, 0], "confirmed"],
+    ["nothing changed", [1, 4], [1, 4], [0, 0], "not_confirmed"],
+  ])("never takes a reversal since the saved check for a new success when %s", async (_name, [v0, r0], [v1, r1], [verified, reversed], state) => {
+    const saved = await verify(journey({ journeys: 5, outcomes: { reversed: r0, verified: v0 } }));
+    const { code, report } = await verify(journey({ journeys: 6, outcomes: { reversed: r1, verified: v1 } }), {
+      args: ["--since", "before.json", "--expect", "expected.json"], files: { "before.json": saved.report, "expected.json": { outcome: true } },
+    });
+    expect(report.evidence.outcomes).toEqual({ reversed, verified });
+    expect(report.results.confirmed_outcome.state).toBe(state);
+    expect(code).toBe(state === "confirmed" ? 0 : 1);
+  });
+
+  it("still refuses a saved check whose outcomes have left the 30 days", async () => {
+    const saved = await verify(journey({ journeys: 5, outcomes: { reversed: 1, verified: 2 } }));
+    for (const outcomes of [{ reversed: 1, verified: 1 }, { reversed: 0, verified: 3 }])
+      expect((await verify(journey({ journeys: 5, outcomes }), { args: ["--since", "before.json"], files: { "before.json": saved.report } })))
+        .toMatchObject({ code: 2, report: { error: expect.stringContaining("too old") } });
   });
 
   it("says when nothing is published or a newer version exists", async () => {
