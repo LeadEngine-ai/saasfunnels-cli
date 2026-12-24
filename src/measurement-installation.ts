@@ -42,7 +42,7 @@ export function siteAddress(value: string) {
 const bare = (address: string) => address.replace(/^https:\/\/www\.(?=[^/]*\.)/, "https://");
 const isSite = (value: unknown, address: string) => typeof value === "string" && bare(value) === bare(address);
 
-function siteAnswer(asked: Asked, reply: unknown, workspaceId: string, now: Date, funnelShown: boolean): { fix: string | null; site: InstallationCheck["site"] } {
+function siteAnswer(asked: Asked, reply: unknown, workspaceId: string, now: Date, { appConnected, funnelShown }: { appConnected: boolean; funnelShown: boolean }): { fix: string | null; site: InstallationCheck["site"] } {
   const address = asked.site ?? null;
   const answer = (state: InstallationCheck["site"]["state"], detail: string, lastSeen: number | null = null, fix: string | null = null) =>
     ({ fix, site: { address, detail, last_seen_at: lastSeen === null ? null : new Date(lastSeen).toISOString(), state } });
@@ -67,7 +67,8 @@ function siteAnswer(asked: Asked, reply: unknown, workspaceId: string, now: Date
   /* From here the site was never named. That only means "not installed" when
      nothing else could explain it: an install code keeps just the last site it
      ran on, a visitor may not have agreed to tracking yet, a refused code is
-     already on a site, and a signed-in app can use its own server instead.
+     already on a site, and a signed-in app can use its own server instead,
+     which is connected before anyone has opened it.
      A Funnel someone saw ran somewhere, but not necessarily on this site. */
   if (codes.length >= MAX_CODES || active.some((code) => sites(code).length >= MAX_SITES))
     return answer("unknown", "This workspace has more install codes or sites than this check can read.");
@@ -76,6 +77,8 @@ function siteAnswer(asked: Asked, reply: unknown, workspaceId: string, now: Date
   const accepted = accepting.length ? "An install code accepts this site, but it hasn't been seen there." : "No install code in this workspace accepts this site.";
   if (funnelShown || status.last_seen_at !== null || active.some((code) => code.last_seen_at !== null))
     return answer("unknown", `${accepted} SaaSFunnels has been seen somewhere in this workspace, so check the site's code before adding anything.`);
+  if (appConnected)
+    return answer("unknown", `${accepted} An app is already connected to SaaSFunnels here, and it may be this site. Check the site's code before adding anything.`);
   if (!asked.environment)
     return answer("unknown", `${accepted} Add --environment test or --environment production before changing anything.`);
   const name = environmentNames[asked.environment];
@@ -95,9 +98,9 @@ function shownAnswer(environment: CheckEnvironment, routes: Json[], confirmed: b
       detail: `Someone saw it in the last ${WINDOW_DAYS} days. ${finished ? "At least one person finished it." : "Nobody was recorded finishing it."}`,
       environment, finished, state: "shown",
     };
-  /* A failed read looks the same as no showing. */
+  /* A failed read looks the same as no showing, and neither is about the install. */
   return unknown(here.length
-    ? `No showing was found in the last ${WINDOW_DAYS} days. That can be low use, or a record that couldn't be read.`
+    ? `No showing was found in the last ${WINDOW_DAYS} days. That can be low use, or a record that couldn't be read. It doesn't mean SaaSFunnels isn't installed.`
     : "This check can't see showings here. Open the Funnel's Results.");
 }
 
@@ -127,7 +130,7 @@ export function checkInstallation(asked: Asked, answers: {
 
   const routes = list(found.routes);
   const funnelShown = confirmed && routes.some((route) => route.displayObserved === true);
-  const { fix: siteFix, site } = siteAnswer(asked, answers.site, workspaceId, answers.now, funnelShown);
+  const { fix: siteFix, site } = siteAnswer(asked, answers.site, workspaceId, answers.now, { appConnected: confirmed && routes.length > 0, funnelShown });
   /* The suggested repair may be for the other environment. */
   const broken = (route: Json) => route.routing !== "automatic" && route.displayObserved !== true;
   const applies = !asked.environment || !routes.length || routes.some((route) => route.environment === asked.environment && broken(route));

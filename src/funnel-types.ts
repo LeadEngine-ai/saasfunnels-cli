@@ -144,7 +144,7 @@ export function checkFunnelBinding(definition: unknown, funnelId: string, source
 
 /* A checkout the merchant's own page draws (LEA-3015). The Browser SDK isn't
    on npm, so a site has nowhere else to get these. Keep them the same as
-   packages/funnels-browser/src/headless-checkout.ts in the app. */
+   packages/funnels-browser/src/checkout-types.ts in the app. */
 const checkoutTypes = `/** Show all of it, then pass this same object back when the buyer pays. Amounts are in the currency's smallest unit. */
 export type FunnelCheckoutTerms = Readonly<{
   label: string;

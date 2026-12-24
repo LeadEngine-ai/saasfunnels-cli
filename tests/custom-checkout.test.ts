@@ -144,7 +144,7 @@ describe("guidance for a checkout the page draws (LEA-3015)", () => {
   it("starts from the built-in checkout and says when to choose the other", () => {
     for (const part of ["Use the built-in checkout unless the founder asks to draw their own", "at most one extra at checkout",
       'typeof window.saasfunnels.funnels.getCheckout must be "function"', "Keep the Funnel inline: don't set renderer app", "Opens when → A page", "use the draft's placement key on that page", "checkout.formatMoney(",
-      "never both on one placement", 'if (typeof unregister === "function") unregister();', "That package isn't on npm"]) expect(text).toContain(part);
+      "never both on one placement", 'if (typeof unregister === "function") unregister();', "https://app.saasfunnels.com/examples/custom-checkout.zip", 'useFunnelCheckoutRuntime(window.saasfunnels.funnels, "one_time_purchase")', "don't install it again or add a package"]) expect(text).toContain(part);
   });
 
   it("keeps paid, access and uncertain apart", () => {

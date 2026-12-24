@@ -142,7 +142,7 @@ else {
 }
 ~~~
 
-In React, use useFunnelCheckout("one_time_purchase") if the app's @saasfunnels/funnels-react already has it. It registers the placement itself. That package isn't on npm, so otherwise read the same checkout with useSyncExternalStore(checkout.subscribe, checkout.getSnapshot).
+In React, copy the three files in the react folder of the example at https://app.saasfunnels.com/examples/custom-checkout.zip and show the founder what you add. They need only React and use the SaaSFunnels code already on the site, so don't install it again or add a package. Once the SDK has loaded, call useFunnelCheckoutRuntime(window.saasfunnels.funnels, "one_time_purchase"). The hook registers and removes the placement itself. If you can't get the example, read the same checkout with useSyncExternalStore(checkout.subscribe, checkout.getSnapshot).
 3. In every status show state.message when there is one. It says why Pay did nothing, such as a missing email.
 4. ready: show everything in state.terms, with the current total from checkout.formatMoney(terms.totalMinor, terms.currency). Connect the extra to selectBump. Keep Pay off until state.paymentReady is true, also after the total changes. If terms.saveCardForFollowUp is true, ask to keep the card for this order and keep Pay off until the buyer agrees: confirm refuses without saveCard true. On Pay, call confirm({ email, terms: state.terms, saveCard }) with the same terms object the buyer just saw.
 5. follow_up: the first order is already paid. Show state.receipt, then the new terms and price. Yes calls acceptOffer(state.terms) and No thanks calls declineOffer().

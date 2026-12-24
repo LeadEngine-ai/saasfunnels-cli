@@ -24,6 +24,8 @@ const funnel = (change: Json = {}) => ({
   detail: "report_ready is set to open this Funnel.", draftRevision: 3, entry: { eventKey: "report_ready", kind: "event", placementKey: "report" }, funnelId, funnelName: "Report offer",
   remoteEdits: [], repair: null, routes: [route("test")], state: "ready", studioUrl: studio, ...change,
 });
+/* A Funnel on a website: no app is connected through its own server. */
+const website = funnel({ detail: "This Funnel opens from who sees it and where, not from an event in the app.", routes: [], state: "unknown" });
 const shown = funnel({ routes: [route("test", { displayObserved: true })] });
 const broken = (environment = "test") => funnel({ repair: { href: open("/app/setup?repair=report_ready"), label: `Turn on report_ready for the ${environment === "test" ? "Test" : "Live"} app in Setup.` }, routes: [route(environment, { routing: "app_managed" })], state: "needs_repair" });
 const code = (change: Json = {}) => ({ allowed_sites: [site], client_key: secret, installation_id: other, last_failure_at: null, last_seen_at: null, last_seen_site: null, snippet: `<script data-key="${secret}"></script>`, status: "connected", ...change });
@@ -38,7 +40,7 @@ beforeAll(async () => {
 afterAll(() => rm(cwd, { force: true, recursive: true }));
 
 type Asked = { args?: string[]; env?: Json; events?: string; installation?: unknown; source?: string; status?: unknown };
-async function run({ args = ["--funnel-id", funnelId, "--site", site, "--environment", "test"], env = {}, events = "observed", installation = funnel(), source = "ok", status: reply = status() }: Asked = {}, json = true) {
+async function run({ args = ["--funnel-id", funnelId, "--site", site, "--environment", "test"], env = {}, events = "observed", installation = website, source = "ok", status: reply = status() }: Asked = {}, json = true) {
   const sent: string[] = [];
   const fetch = vi.fn(async (url: string, init?: RequestInit) => {
     sent.push(`${init?.method} ${url.replace(app, "")} ${String(init?.body ?? "")}`);
@@ -60,7 +62,7 @@ describe("doctor --coverage --funnel-id (LEA-2997)", () => {
   it("keeps events, the site and the Funnel's showings apart, and the exit code about events", async () => {
     const { check, exit, sent } = await run();
     expect(exit).toBe(0);
-    expect(check).toMatchObject({ verdict: "covered", installation: { environment: "test", site: { address: site, last_seen_at: null, state: "not_seen" }, shown: [{ environment: "test", finished: null, state: "unknown" }], funnel: { state: "ready" } } });
+    expect(check).toMatchObject({ verdict: "covered", installation: { environment: "test", site: { address: site, last_seen_at: null, state: "not_seen" }, shown: [{ environment: "test", finished: null, state: "unknown" }], funnel: { name: "Report offer", state: "unknown" } } });
     expect(sent.map((line) => line.split(" ").slice(0, 2).join(" "))).toEqual(["GET /api/developer-tools/workspace", "POST /api/developer-tools/measurement/coverage", "GET /api/developer-tools/setup/install-status"]);
     expect(sent[1]).toContain(`"funnel_id":"${funnelId}"`);
     expect(sent.join()).not.toContain("app.example.com");
@@ -75,6 +77,8 @@ describe("doctor --coverage --funnel-id (LEA-2997)", () => {
     ["the install status is for another workspace", { status: status([code()], { workspace_id: other }) }],
     ["the code last ran on another site", { status: status([code({ last_seen_at: daysAgo(1), last_seen_site: "https://example.com" })], { last_seen_at: daysAgo(1) }) }],
     ["something was seen in the workspace, such as an app with its own server", { status: status([], { last_seen_at: daysAgo(1) }) }],
+    ["a signed-in app runs through its own server and the only install code is for another site", { status: status([code({ allowed_sites: ["https://example.com"] })], { last_seen_at: daysAgo(1) }) }],
+    ["an app is connected through its own server but nobody has opened it yet", { installation: funnel(), status: status([]) }],
     ["someone saw this Funnel, so SaaSFunnels ran somewhere", { installation: shown }],
     ["an install code was refused on a site", { status: status([code({ allowed_sites: [], last_failure_at: daysAgo(1) })]) }],
     ["the list of install codes may be cut", { status: status(Array.from({ length: 20 }, () => code({ allowed_sites: [] }))) }],
@@ -97,11 +101,13 @@ describe("doctor --coverage --funnel-id (LEA-2997)", () => {
   });
 
   it("offers one fix at a time: the site, then the Funnel, then the event", async () => {
-    const missing = await run({ events: "missing", installation: broken() });
+    const missing = await run({ events: "missing" });
     expect(missing).toMatchObject({ check: { change: null, code: { change: null }, installation: { fix: { kind: "site" } }, verdict: "missing" }, exit: 1 });
     const installed = status([code({ last_seen_at: daysAgo(1), last_seen_site: site })]);
     const next = await run({ events: "missing", installation: broken(), status: installed });
     expect(next).toMatchObject({ check: { change: null, installation: { fix: { kind: "funnel", link: open("/app/setup?repair=report_ready") } }, steps: missing.check.steps, verdict: "missing" }, exit: 1 });
+    /* A connected app may be this site, so nobody is told to install first. */
+    expect((await run({ events: "missing", installation: broken() })).check.installation).toMatchObject({ fix: { kind: "funnel" }, site: { state: "unknown" } });
     const last = await run({ events: "missing", status: installed });
     expect(last).toMatchObject({ check: { change: { kind: "add_event" }, installation: { fix: null } }, exit: 1 });
   });
@@ -116,6 +122,7 @@ describe("doctor --coverage --funnel-id (LEA-2997)", () => {
   it("never reads a missing showing as a failure, and keeps Test and Live apart", async () => {
     const { check } = await run({ args: ["--funnel-id", funnelId], installation: funnel({ routes: [route("test"), route("production", { answerObserved: true, displayObserved: true })] }) });
     expect(check.installation.shown).toMatchObject([{ environment: "test", finished: null, state: "unknown" }, { environment: "production", finished: true, state: "shown" }]);
+    expect(check.installation.shown[0].detail).toContain("It doesn't mean SaaSFunnels isn't installed");
     expect(check.limitations.join(" ")).toContain("One doesn't prove another");
   });
 
@@ -133,7 +140,7 @@ describe("doctor --coverage --funnel-id (LEA-2997)", () => {
     const preview = "https://example-git-a-long-branch-name-0123456789-team.vercel.app";
     const asked = { args: ["--funnel-id", funnelId, "--site", `${preview}/pricing?x=1`, "--environment", "test"], status: status([code({ allowed_sites: [preview] })]) };
     const { text } = await run(asked, false);
-    for (const part of ["report.export: every step arrives", `Site: ${preview}\n`, "- Installed on the site: not seen.", '- Funnel "Report offer": ready.', "- Shown in Test: unknown.", "Fix first: Add the SaaSFunnels install code to this Test site", `\n${settings}\n`, `Studio, for workspace members: ${studio}\n`, "Next: Show the person this one fix"])
+    for (const part of ["report.export: every step arrives", `Site: ${preview}\n`, "- Installed on the site: not seen.", '- Funnel "Report offer": unknown.', "- Shown in Test: unknown.", "Fix first: Add the SaaSFunnels install code to this Test site", `\n${settings}\n`, `Studio, for workspace members: ${studio}\n`, "Next: Show the person this one fix"])
       expect(text).toContain(part);
     const { check, text: json } = await run(asked);
     expect(check.installation.site.address).toBe(preview);
