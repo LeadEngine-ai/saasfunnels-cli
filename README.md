@@ -105,6 +105,16 @@ saasfunnels doctor --coverage --action report.export --json    # compared with y
 
 Exit 0 means every step is covered, 1 means something needs fixing, and 2 means the check couldn't tell or couldn't run.
 
+Add a Funnel, a site and an environment to see where the setup stands:
+
+```bash
+saasfunnels doctor --coverage --action report.export --funnel-id <funnel_id> --site https://app.example.com --environment test
+```
+
+This adds separate answers to the event check: whether SaaSFunnels is installed on that site, how the Funnel is connected, and whether it was shown in the last 30 days. One doesn't prove another, and the exit code is still about the events only. `installation.fix` or `change` holds one thing to fix. Fix it, then run the check again.
+
+It suggests installing SaaSFunnels only when you name both the site and the environment, and SaaSFunnels has never been seen in the workspace. Otherwise the answer is `unknown`. Every read is read-only: it never starts a Test, publishes or changes anything. The Studio link is for workspace members, and it's left out in CI or when the Funnel can't be confirmed. Install codes aren't repeated.
+
 ### Check one action and its Test journey
 
 ```bash

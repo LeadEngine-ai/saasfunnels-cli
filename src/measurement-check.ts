@@ -1,5 +1,6 @@
 /* Compares what the code sends for one action with what the workspace has
    received (LEA-3004). Only the action and event names are sent. */
+import type { InstallationCheck } from "./measurement-installation.js";
 import type { FoundEvent, MeasurementScan, ProposedChange, ScannedStep, StepState } from "./measurement-scan.js";
 import { scannedSteps } from "./measurement-scan.js";
 import { MEASUREMENT_COVERAGE_VERSION } from "./runtime-contracts.js";
@@ -21,6 +22,8 @@ export type MeasurementCheck = {
   action: string;
   change: ProposedChange | { detail: string; event_name: string | null; kind: string; requires_approval: true; step: string | null } | null;
   code: MeasurementScan;
+  /** Only with a Funnel ID. It never changes the verdict (LEA-2997). */
+  installation?: InstallationCheck;
   kind: "measurement_check";
   limitations: string[];
   next_check: string;
@@ -36,13 +39,14 @@ const object = (value: unknown): Json => (value && typeof value === "object" && 
 const list = (value: unknown): Json[] => (Array.isArray(value) ? value.map(object) : []);
 
 /** What the workspace is asked. File names, lines and symbols stay here. */
-export function coverageRequest(scan: MeasurementScan, options: { featureKey?: string; label?: string } = {}) {
+export function coverageRequest(scan: MeasurementScan, options: { featureKey?: string; funnelId?: string; label?: string } = {}) {
   const events = new Map<string, FoundEvent>();
   for (const event of scan.events) {
     const known = events.get(event.event_name);
     if (!known || (known.sent_from === "browser" && event.sent_from !== "browser")) events.set(event.event_name, event);
   }
   return {
+    ...(options.funnelId ? { funnel_id: options.funnelId } : {}),
     goal: {
       action: scan.action,
       ...(options.label ? { label: options.label } : {}),
