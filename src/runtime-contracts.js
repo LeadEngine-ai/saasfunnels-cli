@@ -2168,6 +2168,12 @@ function readAction(value) {
   const action = text(value);
   return { action, valid: !action || actionKeySchema.safeParse(action).success };
 }
+var uuidPattern = /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i;
+var badFunnel = "Stop. Get the Funnel's ID from list_funnels before using any tool.";
+function readFunnel(value) {
+  const funnelId = text(value);
+  return { funnelId, validFunnel: !funnelId || uuidPattern.test(funnelId) };
+}
 var actionArgument = (required) => ({
   description: "The customer action, such as report.export or checkout.complete.",
   name: "action",
@@ -2189,10 +2195,12 @@ var journeyPlaybooks = [
         return "Stop. Ask whether to use test or production before reading any results.";
       const { action, valid } = readAction(args.action);
       if (!valid) return badAction;
+      const { funnelId, validFunnel } = readFunnel(args.funnel_id);
+      if (!validFunnel) return badFunnel;
       return `Goal: ${text(args.problem) || "find out why customers can't finish something that matters"}. This is a review. Change nothing until the founder approves one change.
 
 1. ${connect} Read ${environment === "test" ? 'Test only: pass environment: "test" and never fall back to Live' : 'Live: pass environment: "production" and never mix in Test'}.
-2. Find where it happens. ${text(args.funnel_id) ? `Start with Funnel ${text(args.funnel_id)}.` : "If it's in a Funnel, find that one with list_funnels."} If it's in the app, such as an export that fails after someone upgrades, work on ${action ? `the action ${action}` : "that one action"} and skip step 3.
+2. Find where it happens. ${funnelId ? `Start with Funnel ${funnelId}.` : "If it's in a Funnel, find that one with list_funnels."} If it's in the app, such as an export that fails after someone upgrades, work on ${action ? `the action ${action}` : "that one action"} and skip step 3.
 3. In a Funnel: call get_funnel_results for the agreed window, then:
 ${failureReview}
 4. In the app: call get_measurement_coverage with goal.action. If failures are recorded, read the code that handles that failure and the plan or entitlement check in front of it. If they aren't, say that nobody can tell how often it fails yet, and suggest recording it before guessing at a cause. A finished action, a paid invoice or an upgrade never proves the customer could use the feature.
@@ -2238,7 +2246,9 @@ ${reviewRules}`;
     render: (args) => {
       const { action, valid } = readAction(args.action);
       if (!valid) return badAction;
-      const funnel = text(args.funnel_id) || "<funnel_id>";
+      const { funnelId, validFunnel } = readFunnel(args.funnel_id);
+      if (!validFunnel) return badFunnel;
+      const funnel = funnelId || "<funnel_id>";
       return `Goal: show in Test that ${action || "this customer action"} works from start to finish, and that a failure and a retry are recorded correctly.
 
 1. ${connect} Use Test and test accounts only. Never fall back to Live, and stop if the app is pointed at Live.
