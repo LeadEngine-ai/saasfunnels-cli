@@ -2259,7 +2259,7 @@ The founder won't ask for these by name. Follow the matching steps below when on
 
 - **Right after SaaSFunnels is set up:** offer once to measure the one action customers value most. Follow "Measure a valuable customer action".
 - **You build or change something customers pay for or rely on,** such as an export, import, invite, checkout or plan limit: check what's already recorded, and suggest only the events that are missing. Small interface changes need nothing.
-- **You review a change to one of those actions:** check that its attempts, failures and results are still sent. For a review only, report and stop.
+- **You review a change to one of those actions:** check that its attempts, failures and results are still sent. For a review only, report and stop. If the repository has \`.saasfunnels/measurement.json\`, run \`npx --yes saasfunnels@latest ci measurement-check --base origin/main\` with the branch the change merges into. Never edit that list to make a warning go away. Tell the founder what changed and let them decide.
 - **Someone says customers can't finish, a form keeps failing, or a feature stopped working after an upgrade:** follow "Find out why customers get stuck" before changing copy or an offer.
 - **An approved fix or new event is in place:** follow "Check a customer action in Test".
 

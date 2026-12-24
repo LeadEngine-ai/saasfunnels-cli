@@ -110,6 +110,16 @@ saasfunnels funnels verify <funnel_id> --environment test --since before.json --
 
 This reads counts for one published version in Test. It never falls back to Live, sends an event or completes a step. With `--since` it reports only what's new, and it confirms a retry only when exactly one visit can explain it. Exit 0 means the visit or your expectation was confirmed, 1 means it wasn't, and 2 means the check couldn't run or the answer wasn't for this workspace, Funnel, version or Test.
 
+### Warn when a pull request may stop an event
+
+```bash
+saasfunnels ci measurement-check --approve --action report.export --used-by "Export upgrade, Weekly exports"
+saasfunnels ci measurement-check --base origin/main --json
+saasfunnels ci measurement-check --print-workflow
+```
+
+`--approve` saves the events your code sends for one action in `.saasfunnels/measurement.json`, which you commit. Later changes are compared with the copy on the base branch, so a pull request can't approve itself. The check is local, needs no key and never writes the list; `--approve` and `--remove` refuse to run in CI. It reports events that are `not_found`, `renamed`, `moved_to_browser` or `attempt_id_not_found`. `moved` is harmless, and `unclear` means the code goes through something the check can't follow. Findings exit 0. Exit 2 means the check couldn't run. `--print-workflow` prints a GitHub workflow without secrets for you to add.
+
 ### Plans and pricing
 
 ```bash

@@ -63,6 +63,7 @@ import {
 } from "./agent-mcp.js";
 import { checkFunnelBinding, funnelTypesSource } from "./funnel-types.js";
 import { setUpCiCatalogSync } from "./ci-catalog-sync.js";
+import { approveMeasurement, checkMeasurement, MEASUREMENT_LIST_PATH, measurementCheckWorkflow, MeasurementListError } from "./ci-measurement-check.js";
 import { checkEventSequence, SequenceFileError } from "./event-sequence.js";
 import { actionPattern, discoverMeasurement, type MeasurementScan } from "./measurement-scan.js";
 import { compareMeasurement, coverageRequest, MeasurementCheckError, measurementExitCode } from "./measurement-check.js";
@@ -130,7 +131,7 @@ const idValuedKeys = new Set(["funnel_id", "funnel_version_id", "workspace_id"])
 const uuidPattern = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
 
 // Flags that never take a value, so `--json setup` keeps `setup` as a word.
-const booleanFlags = new Set(["json", "help", "version", "no-browser", "no-mcp", "non-interactive", "resume", "send", "dry-run", "yes", "force", "coverage"]);
+const booleanFlags = new Set(["json", "help", "version", "no-browser", "no-mcp", "non-interactive", "resume", "send", "dry-run", "yes", "force", "coverage", "approve", "remove", "print-workflow"]);
 
 function parseArgs(argv: string[]): ParsedArgs {
   const args: string[] = [];
@@ -252,6 +253,7 @@ Usage:
   ${SAASFUNNELS_CLI_NAME} catalog sync [--source <paths>] [--keep-prices <plan keys>] [--dry-run] [--send] [--json]
   ${SAASFUNNELS_CLI_NAME} catalog diff [feature setup options]
   ${SAASFUNNELS_CLI_NAME} ci catalog-sync [--source <paths>] [--keep-prices <plan keys>] [--yes] [--force] [--dry-run] [--json]
+  ${SAASFUNNELS_CLI_NAME} ci measurement-check [--base <branch>] [--json] | --approve --action <name> [--used-by <names>] | --remove --action <name> | --print-workflow
   ${SAASFUNNELS_CLI_NAME} doctor [--events] [--mappings] [--destinations] [--signals] [--json]
   ${SAASFUNNELS_CLI_NAME} doctor --coverage --action <name> [--feature <key>] [--workspace-id <id>] [--json]
   ${SAASFUNNELS_CLI_NAME} readiness [--json]
@@ -796,8 +798,9 @@ async function commandCi(
   flags: ParsedArgs["flags"],
   options: SaaSFunnelsCliOptions,
 ) {
+  if (args[0] === "measurement-check") return commandMeasurementCheck(flags, options);
   if (args[0] !== "catalog-sync")
-    return result(2, "", `Usage: ${SAASFUNNELS_CLI_NAME} ci catalog-sync [--source <paths>] [--keep-prices <plan keys>] [--yes] [--force] [--dry-run] [--json]\n`);
+    return result(2, "", `Usage: ${SAASFUNNELS_CLI_NAME} ci catalog-sync [--source <paths>] [--keep-prices <plan keys>] [--yes] [--force] [--dry-run] [--json]\n       ${SAASFUNNELS_CLI_NAME} ci measurement-check [--base <branch>] [--json] | --approve --action <name> [--used-by <names>] | --remove --action <name> | --print-workflow\n`);
   const json = jsonMode(flags);
   const base = apiBaseUrl(options, flags);
   const interactive = !json && !hasFlag(flags, "non-interactive");
@@ -825,6 +828,67 @@ async function commandCi(
   /* The printed workflow pins actions by commit hash, which the token
      redaction would mangle; it holds no key (the key never reaches output). */
   return hasFlag(flags, "dry-run") ? outcome : result(outcome.exitCode, outcome.stdout, outcome.stderr);
+}
+
+/* Whether a code change may stop events the team relies on (LEA-3005). It
+   advises: findings exit 0, and only a check that couldn't run exits 2. */
+async function commandMeasurementCheck(flags: ParsedArgs["flags"], options: SaaSFunnelsCliOptions) {
+  const stop = (message: string) =>
+    jsonMode(flags) ? jsonResult(2, { error: message, ok: false }) : result(2, "", `${message}\n`);
+  /* Not through result(): redaction would mangle the pinned action commits. */
+  if (hasFlag(flags, "print-workflow"))
+    return { exitCode: 0, stderr: "", stdout: measurementCheckWorkflow(SAASFUNNELS_CLI_VERSION) };
+  const input = { cwd: cwd(options), fs: filesystem(options), run: options.runCommand ?? defaultAgentCommandRunner };
+  const approve = hasFlag(flags, "approve");
+  const remove = hasFlag(flags, "remove");
+  try {
+    if (approve || remove) {
+      if (approve && remove) return stop("Use --approve or --remove, not both.");
+      const { CI, GITHUB_ACTIONS } = env(options);
+      if ([CI, GITHUB_ACTIONS].some((value) => value && value !== "false"))
+        return stop("Approve events on your own computer and commit the file. An automated run never changes the list.");
+      const action = flagString(flags, "action");
+      if (!action || action.length > 80 || !actionPattern.test(action)) return stop("Add --action with the customer action, such as --action report.export.");
+      const saved = await approveMeasurement({ ...input, action, remove, usedBy: flagList(flags, "used-by") });
+      if (jsonMode(flags)) return jsonResult(0, saved);
+      return result(0, [
+        remove ? `Removed ${action} from ${saved.path}.` : `Saved the events for ${action} in ${saved.path}:`,
+        ...saved.events.map((event) => `- ${event.step}: ${event.event_name}`),
+        "Commit the file. Later changes are compared with it.",
+        "",
+      ].join("\n"));
+    }
+    if (flags.base === true) return stop("--base needs a branch, such as origin/main.");
+    const base = flagString(flags, "base");
+    const check = await checkMeasurement({ ...input, base });
+    if (check.verdict === "nothing_approved" && !base)
+      return stop("No approved events yet. Run ci measurement-check --approve --action report.export, then commit the file.");
+    if (jsonMode(flags)) return jsonResult(0, check);
+    const warnings = check.changes.filter((item) => item.warning);
+    const list = (items: typeof check.changes) => items.flatMap((item) => [
+      `- ${item.event_name} (${item.action}, ${item.step}): ${item.detail} ${item.files.join(", ")}`,
+      ...(item.used_by.length ? [`  Used by: ${item.used_by.join(", ")}`] : []),
+    ]);
+    const unclear = check.changes.filter((item) => item.kind === "unclear");
+    const moved = check.changes.filter((item) => item.kind === "moved");
+    return result(0, [
+      check.verdict === "nothing_approved" ? `There are no approved events on ${base} yet, so there's nothing to compare.`
+        : check.verdict === "needs_a_look" ? `This change may stop ${warnings.length === 1 ? "an event" : `${warnings.length} events`} you rely on.`
+        : check.verdict === "unclear" ? "Couldn't tell whether every approved event is still sent."
+        : `Every approved event is still in the code: ${check.checked.join(", ") || "none on the list"}.`,
+      ...list(warnings),
+      ...(unclear.length ? ["", "Check by hand:", ...list(unclear)] : []),
+      ...(moved.length ? ["", "Moved, nothing to do:", ...list(moved)] : []),
+      ...(check.list_edited ? ["", `This change also edits ${MEASUREMENT_LIST_PATH}. It was compared with the list on ${base}. Review the edit: merging it approves it.`] : []),
+      ...(warnings.length ? ["", "If this is a mistake, put the event back. If you meant it, approve the new events on your computer and commit the file. Use --remove instead when customers can no longer do this:",
+        ...[...new Set(warnings.map((item) => item.action))].map((action) => `  npx saasfunnels ci measurement-check --approve --action ${action}`)] : []),
+      "",
+    ].join("\n"));
+  } catch (error) {
+    if (error instanceof MeasurementListError) return stop(error.message);
+    const message = error instanceof Error ? error.message : "";
+    return stop(/^Feature discovery needs/.test(message) ? message : "Couldn't read this app's code. Run this inside its Git repository.");
+  }
 }
 
 async function commandCatalog(
