@@ -2204,7 +2204,7 @@ export function saasFunnelsMcpToolDefinitions({
           readOnlyHint: false,
         },
         description:
-          "Turn a Funnel's alerts on or off, as Funnel settings does: sales_ready (sales-ready lead alerts), display_failure (when the Funnel can't display on a page) or funnel_failure (when payment setup keeps failing for Live customers; off until someone turns it on). Each kind is separate. Alerts paused for the Funnel stay paused, so check alerts in get_funnel_integrations after a change. Alerts go to the workspace's alert tools listed in get_funnel_integrations.",
+          "Turn a Funnel's alerts on or off, as Funnel settings does: sales_ready (sales-ready lead alerts), display_failure (when the Funnel can't display on a page) or funnel_failure (when payment setup keeps failing for Live customers; off until someone turns it on). sales_ready also pauses or resumes every alert for the Funnel. display_failure and funnel_failure are separate choices and never resume paused alerts, so check alerts in get_funnel_integrations after a change. Alerts go to the workspace's alert tools listed in get_funnel_integrations.",
         inputSchema: {
           additionalProperties: false,
           properties: {

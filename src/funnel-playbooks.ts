@@ -109,7 +109,9 @@ const websitePurchase = `Sell from a page the founder already has
 Use this for the one_time_purchase starter on an existing page, such as /audit. Keep the page, its address and its design.
 1. Check the workspace and whether a Funnel already exists for this page. Reopen it from its Studio link instead of creating another. Confirm the price with get_offer_catalog. Add an optional extra with an order bump on the payment element only when the founder asks for one.
 2. Use the SaaSFunnels code the site already has. If it's missing, set it up first. Never add a second copy or your own payment form.
-3. Look for a placement already on the page and reuse it. Only if there is none, register it once when the page opens and remove it when the page closes:
+3. Look for a placement already on the page and reuse it. Only if there is none, add it in one of these two ways, never both:
+- The site uses the SaaSFunnels code snippet: add website_connection.host.inline_if_missing from get_funnel_definition once, where the offer goes. Do not call registerPlacement as well. If it's missing or null, stop and ask the owner to check the placement in Studio.
+- The app has already loaded the SDK and mounts its own elements: register the placement once when the page opens and remove it when the page closes. The snippet's queue can't return a cleanup function, so never use this with the snippet:
 
 ~~~js
 const unmount = window.saasfunnels.funnels.registerPlacement({

@@ -16,6 +16,15 @@ describe("selling from an existing page (LEA-3013)", () => {
       "Keep the page usable when no Funnel shows", "A sample never gives anyone access", "exact studio_url"]) expect(text).toContain(part);
   });
 
+  it("separates a snippet site from an app that already loaded the SDK", () => {
+    const [snippetSite, loadedApp] = launch({ template: "one_time_purchase" }).split("- The app has already loaded the SDK") as [string, string];
+    expect(snippetSite).toContain("add website_connection.host.inline_if_missing");
+    expect(snippetSite).toContain("Do not call registerPlacement as well");
+    expect(snippetSite).not.toContain("unmount");
+    expect(loadedApp).toContain("never use this with the snippet");
+    expect(loadedApp).toContain("unmount();");
+  });
+
   it("leaves other starters and unusable links alone", () => {
     for (const template of ["cancellation_save", "self_liquidating"]) expect(launch({ template })).not.toContain("registerPlacement");
     expect(launch({})).not.toContain("registerPlacement");
@@ -32,6 +41,7 @@ describe("selling from an existing page (LEA-3013)", () => {
       await install();
       const first = await readFile(path, "utf8");
       expect(first.split(snippet)).toHaveLength(2);
+      expect(first).toContain("website_connection.host.inline_if_missing");
       await install();
       expect(await readFile(path, "utf8")).toBe(first);
     } finally {
