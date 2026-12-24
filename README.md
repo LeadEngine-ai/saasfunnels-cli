@@ -69,7 +69,7 @@ For Feature trials, seat changes and add-ons, ask the agent to check the existin
 ### Funnels your app draws
 
 ```bash
-saasfunnels funnels types <funnel_id> --out src/funnel-types.ts   # typed steps, answers and buttons
+saasfunnels funnels types <funnel_id> --out src/funnel-types.ts   # typed steps, answers, buttons and your own checkout
 ```
 
 Save the generated file with the app release you tested. Before regenerating it, compare that file with the current draft.
@@ -79,6 +79,18 @@ saasfunnels funnels types <funnel_id> --check src/funnel-types.ts --json
 ```
 
 This reads the draft and never uploads or overwrites the file. Exit 0 means the recorded bindings match. Copy and targeting can change without changing these bindings. Exit 1 lists the placement, components, fields or actions to review. Exit 2 means the check lacks evidence, including older files without a binding snapshot. Use the app version you shipped to establish a baseline. Generating both files from the new draft cannot establish support. Always confirm the running app in Test.
+
+### Draw your own checkout
+
+For a one-time purchase inside your own page, such as an assessment, the same command also writes the types for `window.saasfunnels.funnels.getCheckout`. Your page draws the offer, total and buttons. SaaSFunnels takes the payment and Stripe collects the card.
+
+The built-in checkout is the better choice for most pages: it handles declines, retries and the receipt for you. It's also the only choice for several extras, a free order or offers on the receipt. The generated file says so when a Funnel needs it. `--check` doesn't cover this checkout, so test the page after you change the Funnel.
+
+Check your site first: on your page, `typeof window.saasfunnels.funnels.getCheckout` must be `"function"`. If it isn't, your site can't draw its own checkout yet, so use the built-in one. The function is there before the SDK has finished loading, so wait until `window.saasfunnels.funnels.q` is gone before you register the placement. In Studio, set **Opens when → A page** with the path of the page that draws the checkout, and use the Funnel's placement key there.
+
+The first order is paid whenever `receipt` is set: at `confirmed`, and while a follow-up offer is shown or declined. That doesn't mean the buyer has access, so check that on your own server. While the status is `pending`, use `resume()` to check the same order without charging again. Show `message` in every status, because it says why Pay did nothing.
+
+The Funnel's first step must be the offer with the button that buys, or a plain introduction that always leads to it, as in the starter. After the payment, your page can show only one-click, one-time offers and the receipt, so Yes, No thanks and a failed follow-up must each lead to one of those.
 
 ### Find missing measurement for one action
 
@@ -92,6 +104,16 @@ saasfunnels doctor --coverage --action report.export --json    # compared with y
 `doctor --coverage` sends only the action, event names, their steps and whether they come from a server or browser. It returns `event_observed`, `code_present`, `mapping_incomplete`, `missing` or `unknown` for each step. Use `--feature <key>` to tie it to a Catalog Feature and `--workspace-id <id>` to stop if the key belongs to another workspace.
 
 Exit 0 means every step is covered, 1 means something needs fixing, and 2 means the check couldn't tell or couldn't run.
+
+Add a Funnel, a site and an environment to see where the setup stands:
+
+```bash
+saasfunnels doctor --coverage --action report.export --funnel-id <funnel_id> --site https://app.example.com --environment test
+```
+
+This adds separate answers to the event check: whether SaaSFunnels is installed on that site, how the Funnel is connected, and whether it was shown in the last 30 days. One doesn't prove another, and the exit code is still about the events only. The check can't see showings of a Funnel that opens on a page, so open its Results for those. `installation.fix` or `change` holds one thing to fix. Fix it, then run the check again.
+
+It suggests installing SaaSFunnels only when you name both the site and the environment, and SaaSFunnels has never been seen in the workspace. If an app already connects through its own server, or anything else could explain it, the answer is `unknown`. It can't always see such an app, so the suggestion says to check for one first. Every read is read-only: it never starts a Test, publishes or changes anything. The Studio link is for workspace members, and it's left out in CI or when the Funnel can't be confirmed. Install codes aren't repeated.
 
 ### Check one action and its Test journey
 

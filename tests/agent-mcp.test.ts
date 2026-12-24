@@ -154,14 +154,16 @@ describe("Funnel playbooks name only hosted tools (LEA-2322)", () => {
       "setup_code", "plan_key", "opportunity_key",
       /* The one-time purchase starter (LEA-3013). */
       "one_time_purchase", "website_connection", "inline_if_missing", "order_bump",
+      /* A checkout state from the SDK (LEA-3015). */
+      "follow_up",
       /* The customer journey playbooks (LEA-3000): their names, and Results fields. */
       "diagnose_conversion_friction", "instrument_customer_journey", "verify_customer_journey",
       "funnel_version_id", "step_key", "action_retries", "blocked_forms", "attempt_id",
     ]);
     // Growth evidence is owned and registered by the authenticated app.
-    // These five tools are not exposed by the CLI's local stdio registry.
+    // These tools are not exposed by the CLI's local stdio registry.
     const appGrowthTools = [
-      "get_growth_plan", "get_business_brief", "prepare_growth_experiment", "review_growth_results", "get_measurement_coverage",
+      "get_growth_plan", "get_business_brief", "prepare_growth_experiment", "review_growth_results", "get_measurement_coverage", "get_action_failures",
     ];
     for (const name of appGrowthTools) {
       expect(named.has(name)).toBe(true);

@@ -142,6 +142,167 @@ export function checkFunnelBinding(definition: unknown, funnelId: string, source
     : { status: "unchanged", message: "The saved bindings match. Confirm the running app in Test.", changes };
 }
 
+/* A checkout the merchant's own page draws (LEA-3015). The Browser SDK isn't
+   on npm, so a site has nowhere else to get these. Keep them the same as
+   packages/funnels-browser/src/checkout-types.ts in the app. */
+const checkoutTypes = `/** Show all of it, then pass this same object back when the buyer pays. Amounts are in the currency's smallest unit. */
+export type FunnelCheckoutTerms = Readonly<{
+  label: string;
+  confirmation: string;
+  amountMinor: number;
+  currency: string;
+  totalMinor: number;
+  saveCardForFollowUp: boolean;
+  bump: Readonly<{ label: string; amountMinor: number; selected: boolean }> | null;
+}>;
+
+/** The first order is paid whenever receipt is set, also while a follow-up is offered or declined. "pending" and "unavailable" are never a success. */
+export type FunnelCheckoutState = Readonly<{
+  status: "loading" | "unavailable" | "ready" | "pending" | "follow_up" | "confirmed" | "declined";
+  /** Show it in every status. It says why Pay did nothing. */
+  message: string | null;
+  terms: FunnelCheckoutTerms | null;
+  /** Keep Pay off while this is false, including after the total changes. */
+  paymentReady: boolean;
+  /** What was paid for. It never shows that the buyer has access: ask your own server. */
+  receipt: {
+    items: Array<{
+      amountMinor: number;
+      currency: string;
+      link: string | null;
+      name: string;
+      renewal?: { price: string; trialDays: number };
+    }>;
+    totals: Array<{ amountMinor: number; currency: string }>;
+  } | null;
+}>;
+
+export type FunnelCheckout = {
+  /** For any amount here, such as formatMoney(terms.totalMinor, terms.currency). */
+  formatMoney(amountMinor: number, currency: string, locale?: string): string;
+  getSnapshot(): FunnelCheckoutState;
+  subscribe(listener: () => void): () => void;
+  selectBump(selected: boolean): void;
+  /** Returns its cleanup. Keep the element on the page while the buyer pays or retries. */
+  mountPayment(element: HTMLElement): () => void;
+  /** Finishing is not a payment result. Read the state. When terms.saveCardForFollowUp is true, it only runs with saveCard: true. */
+  confirm(input: { email: string; terms: FunnelCheckoutTerms; saveCard?: boolean }): Promise<void>;
+  acceptOffer(terms: FunnelCheckoutTerms): Promise<void>;
+  declineOffer(): Promise<void>;
+  /** Checks the original order. Never charges again. */
+  resume(): Promise<void>;
+  destroy(): void;
+};
+
+/** The part of window.saasfunnels.funnels this checkout uses. An older SDK has no getCheckout, and null means it couldn't load. */
+export type FunnelCheckoutRuntime = {
+  /** Still there while the SDK loads. Wait until it's gone and read window.saasfunnels.funnels again before registering. */
+  q?: unknown[];
+  registerPlacement(placement: FunnelCheckoutPlacementKey): unknown;
+  getCheckout?(placement: FunnelCheckoutPlacementKey): Promise<FunnelCheckout | null>;
+};`;
+
+const stepBlocks = (step: JsonObject) => (Array.isArray(step.content) ? step.content.filter(isObject) : []);
+const stepButtons = (step: JsonObject) => (Array.isArray(step.navigation) ? step.navigation.filter(isObject) : []);
+const bindingKey = (value: JsonObject) => (isObject(value.actionRef) ? value.actionRef.bindingKey : undefined);
+
+/* A button whose label or next step depends on an answer. */
+const routed = (button: JsonObject) => (Array.isArray(button.responseRoutes) && button.responseRoutes.length > 0) || button.labelsByChoice !== undefined;
+const asks = (step: JsonObject) => stepBlocks(step).some((block) => block.kind === "capture");
+
+/** The one button on this step that runs the payment, as the SDK looks for it. A follow-up can have no other action beside it. */
+function buyButton(step: JsonObject | undefined, payment: JsonObject) {
+  if (step?.purpose !== "offer" || asks(step)) return undefined;
+  const runs = (item: JsonObject) => isObject(item.destination) && bindingKey(item.destination) === bindingKey(payment);
+  const buttons = stepButtons(step).filter((item) =>
+    isObject(item.destination) && item.destination.kind === "action" && (payment.oneClick === true || runs(item)));
+  const [button] = buttons;
+  if (!button || buttons.length > 1 || routed(button) || bindingKey(payment) === undefined || !runs(button)) return undefined;
+  return button.destination as JsonObject;
+}
+
+/** The step a plain introduction leads to. The page gives that introduction
+    itself, so it can only show things and have one button that never branches. */
+const showsOnly = new Set(["image", "eyebrow", "heading", "text", "metric", "proof", "guarantee", "reassurance"]);
+function introduces(step: JsonObject) {
+  const [next, another] = stepButtons(step);
+  return step.purpose === "education" && next && !another && next.intent === "continue" && !routed(next) &&
+    isObject(next.destination) && next.destination.kind === "step" && !step.showBack && !step.dismissalFollowUp &&
+    !(isObject(step.design) && step.design.page) && stepBlocks(step).every((block) => showsOnly.has(String(block.kind)))
+    ? next.destination.stepKey : undefined;
+}
+
+/* Skipped extras offered again on the receipt. getCheckout shows only what was
+   paid for, so the buyer would never see them. */
+const sellsOnReceipt = (definition: JsonObject, step: JsonObject) =>
+  (isObject(definition.hostedReoffers) && definition.hostedReoffers.enabled === true) ||
+  stepBlocks(step).some((block) => block.kind === "payment") ||
+  stepButtons(step).some((item) => isObject(item.destination) && item.destination.kind === "action");
+
+/* getCheckout sells only from the step the buyer is on, and after the first
+   payment it can show a one-click, one-time offer or the receipt. Any other
+   step, or a route that ends early, would leave a buyer who has paid on
+   "checking your payment" or without their receipt. So every yes, no and
+   failed follow-up has to lead to one of those two. */
+function stepReason(definition: JsonObject, steps: JsonObject[], payment: JsonObject) {
+  const find = (stepKey: unknown) => steps.find((step) => step.key === stepKey);
+  const entry = find(definition.entryStepKey);
+  const first = buyButton(entry && introduces(entry) ? find(introduces(entry)) : entry, payment);
+  if (!first) return "its first step isn't the offer, or a plain introduction that leads straight to it";
+  if (steps.some((step) => stepBlocks(step).includes(payment) && asks(step))) return "the payment step asks a question";
+  /* Nothing is paid yet, so there's no receipt to show on another step. A
+     first payment that fails and ends there, as in the starter, is fine. */
+  if (isObject(first.onFailure) && first.onFailure.kind === "step") return "a failed first payment leads to another step";
+  const unsupported = "a step after the payment isn't a one-click, one-time offer or the receipt";
+  const next: unknown[] = [first.onSuccess];
+  const seen = new Set<JsonObject>();
+  for (const destination of next) {
+    if (!isObject(destination)) return unsupported;
+    if (destination.kind !== "step") return "it can end after the payment without showing the receipt";
+    const step = find(destination.stepKey);
+    if (!step) return unsupported;
+    if (seen.has(step)) continue;
+    seen.add(step);
+    if (step.purpose === "confirmation") {
+      if (sellsOnReceipt(definition, step)) return "it offers something on the receipt";
+      continue;
+    }
+    const offer = stepBlocks(step)
+      .filter((block) => block.kind === "payment" && block.purpose === "pay_once" && block.oneClick === true)
+      .map((block) => buyButton(step, block)).find(Boolean);
+    const [decline, another] = stepButtons(step).filter((item) => item.intent === "decline_offer");
+    if (!offer || !decline || another || routed(decline)) return unsupported;
+    next.push(offer.onSuccess, decline.destination, offer.onFailure);
+  }
+  return undefined;
+}
+
+function checkoutLines(definition: JsonObject): string[] {
+  const steps = Array.isArray(definition.steps) ? definition.steps.filter(isObject) : [];
+  const guestPayments = steps
+    .flatMap(stepBlocks)
+    .filter((block) => block.kind === "payment" && block.purpose === "pay_once" && block.guestCheckout === true);
+  const [payment] = guestPayments;
+  if (!payment) return [];
+  const placement = isObject(definition.trigger) ? key.safeParse(definition.trigger.placementKey) : undefined;
+  const extras = Array.isArray(payment.orderBumps) ? payment.orderBumps.length : payment.orderBump ? 1 : 0;
+  const reason = guestPayments.length > 1 ? "it takes more than one first payment"
+    : extras > 1 ? "it offers more than one extra at checkout"
+      : definition.surface !== "inline" || definition.hostedSlug ? "it doesn't open inside the page"
+        : definition.drawnByApp === true ? "its steps are drawn by the app"
+          : !placement?.success ? "its placement couldn't be read"
+            : stepReason(definition, steps, payment);
+  if (reason) return [`// Use the built-in checkout for this Funnel: ${reason}.`, ""];
+  return [
+    "/** The checkout, for a page that draws its own layout. Use it only if this site's SaaSFunnels has getCheckout.",
+    "    In Studio, Opens when must be A page, with this page's path. */",
+    `export type FunnelCheckoutPlacementKey = ${literal(placement!.data!)};`,
+    "",
+    checkoutTypes,
+    "",
+  ];
+}
+
 export function funnelTypesSource(definition: unknown, funnelId: string) {
   if (!isObject(definition) || !Array.isArray(definition.steps))
     throw new Error("That Funnel has no steps to describe.");
@@ -175,6 +336,6 @@ export function funnelTypesSource(definition: unknown, funnelId: string) {
     lines.push("");
     map.push(`  ${literal(String(step.key))}: { answers: ${name}Answers; blockKey: ${name}BlockKey; navigationKey: ${name}NavigationKey };`);
   }
-  lines.push("export type FunnelSteps = {", ...map, "};", "");
+  lines.push("export type FunnelSteps = {", ...map, "};", "", ...checkoutLines(definition));
   return lines.join("\n");
 }

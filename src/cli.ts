@@ -67,6 +67,7 @@ import { approveMeasurement, checkMeasurement, MEASUREMENT_LIST_PATH, measuremen
 import { checkEventSequence, SequenceFileError } from "./event-sequence.js";
 import { actionPattern, discoverMeasurement, type MeasurementScan } from "./measurement-scan.js";
 import { compareMeasurement, coverageRequest, MeasurementCheckError, measurementExitCode } from "./measurement-check.js";
+import { type CheckEnvironment, checkInstallation, environmentNames, type InstallationCheck, installationNotChecked, siteAddress, withInstallation } from "./measurement-installation.js";
 import { buildTestJourney, readExpectation, TestJourneyError } from "./test-journey.js";
 
 type CliEnv = Record<string, string | undefined>;
@@ -131,6 +132,9 @@ const idValuedKeys = new Set(["funnel_id", "funnel_version_id", "workspace_id"])
 // Step and action keys are matched the same way, and Studio makes long ones.
 const journeyKeys = new Set(["action_key", "step_key"]);
 const journeyKeyPattern = /^(?!(?:pv|sk|pk|rk|whsec|xox[baprs]|gh[pousr])_)[a-z][a-z0-9_-]{0,127}$/;
+// A site's own address, or a link that opens a workspace after signing in.
+const addressKeys = new Set(["address", "link", "studio_url"]);
+const addressPattern = /^https?:\/\/[a-z0-9.-]+(?::\d+)?(?:\/api\/workspaces\/open\?next=%2Fapp%2F[^&\s]+&workspace=[0-9a-f-]{36})?$/i;
 const uuidPattern = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
 
 // Flags that never take a value, so `--json setup` keeps `setup` as a word.
@@ -199,7 +203,7 @@ function result(exitCode: number, stdout = "", stderr = ""): SaaSFunnelsCliResul
  */
 function redactStructured(value: unknown, key?: string): unknown {
   if (typeof value === "string") {
-    return key && (pathValuedKeys.has(key) || (idValuedKeys.has(key) && uuidPattern.test(value)) || (journeyKeys.has(key) && (uuidPattern.test(value) || journeyKeyPattern.test(value))))
+    return key && (pathValuedKeys.has(key) || (addressKeys.has(key) && addressPattern.test(value)) || (idValuedKeys.has(key) && uuidPattern.test(value)) || (journeyKeys.has(key) && (uuidPattern.test(value) || journeyKeyPattern.test(value))))
       ? value
       : redactOutput(value);
   }
@@ -255,14 +259,14 @@ Usage:
   ${SAASFUNNELS_CLI_NAME} catalog validate [file] [--json]
   ${SAASFUNNELS_CLI_NAME} catalog sync [--source <paths>] [--keep-prices <plan keys>] [--dry-run] [--send] [--json]
   ${SAASFUNNELS_CLI_NAME} catalog diff [feature setup options]
-  ${SAASFUNNELS_CLI_NAME} ci catalog-sync [--source <paths>] [--keep-prices <plan keys>] [--yes] [--force] [--dry-run] [--json]
+  ${SAASFUNNELS_CLI_NAME} ci catalog-sync [--source <paths>] [--keep-prices <plan keys>] [--yes] [--force] [--dry-run] [--no-browser] [--non-interactive] [--json]
   ${SAASFUNNELS_CLI_NAME} ci measurement-check [--base <branch>] [--json] | --approve --action <name> [--used-by <names>] | --remove --action <name> | --print-workflow
   ${SAASFUNNELS_CLI_NAME} doctor [--events] [--mappings] [--destinations] [--signals] [--json]
-  ${SAASFUNNELS_CLI_NAME} doctor --coverage --action <name> [--feature <key>] [--workspace-id <id>] [--json]
+  ${SAASFUNNELS_CLI_NAME} doctor --coverage --action <name> [--feature <key>] [--label <text>] [--workspace-id <id>] [--funnel-id <id> [--site <url>] [--environment test|production]] [--json]
   ${SAASFUNNELS_CLI_NAME} readiness [--json]
   ${SAASFUNNELS_CLI_NAME} verify [--event <file>] [--catalog <file>] [--live] [--json]
   ${SAASFUNNELS_CLI_NAME} funnels types <funnel_id> [--out <path> | --check <installed-types-path> [--json]]
-  ${SAASFUNNELS_CLI_NAME} funnels verify <funnel_id> --environment test [--version-id <id>] [--expect <file>] [--since <saved.json>] [--json]
+  ${SAASFUNNELS_CLI_NAME} funnels verify <funnel_id> --environment test [--version-id <id>] [--expect <file>] [--since <saved.json>] [--workspace-id <id>] [--json]
   ${SAASFUNNELS_CLI_NAME} mcp serve [--enable-send-test-event]
 
 Environment:
@@ -271,6 +275,14 @@ Environment:
   SAASFUNNELS_FUNNELS_SERVER_KEY  Test server key for Feature decisions; never expose it to a browser
   SAASFUNNELS_API_BASE_URL     defaults to ${SAASFUNNELS_DEFAULT_API_BASE_URL}; override for localhost, previews, or rollback
 `;
+}
+
+/* The lines of the full help for one command. Written once, so an option
+   can't be in one and missing from the other. */
+function usageFor(command: string) {
+  const start = `  ${SAASFUNNELS_CLI_NAME} ${command}`;
+  const lines = usage().split("\n").filter((line) => line === start || line.startsWith(`${start} `));
+  return `Usage: ${lines.map((line) => line.trim()).join("\n       ")}\n`;
 }
 
 function flagList(flags: ParsedArgs["flags"], name: string) {
@@ -298,6 +310,12 @@ function cwd(options: SaaSFunnelsCliOptions) {
 
 function env(options: SaaSFunnelsCliOptions): CliEnv {
   return options.env ?? process.env;
+}
+
+/* Nobody is there to read a link or approve a change. */
+function automated(options: SaaSFunnelsCliOptions) {
+  const { CI, GITHUB_ACTIONS } = env(options);
+  return [CI, GITHUB_ACTIONS].some((value) => value && value !== "false");
 }
 
 function envValue(options: SaaSFunnelsCliOptions, names: readonly string[]) {
@@ -371,7 +389,7 @@ async function commandAgentInstall(
     return result(
       2,
       "",
-      `Usage: ${SAASFUNNELS_CLI_NAME} agent install --target codex|claude-code|cursor|markdown\n`,
+      usageFor("agent install"),
     );
   const target = flagString(flags, "target");
   if (!target || !targetNames.has(target))
@@ -447,7 +465,7 @@ async function commandEvents(
   return result(
     2,
     "",
-    `Usage: ${SAASFUNNELS_CLI_NAME} events validate|sample|discover|send-test\n`,
+    usageFor("events"),
   );
 }
 
@@ -703,7 +721,7 @@ async function commandFeatures(
   return result(
     2,
     "",
-    `Usage: ${SAASFUNNELS_CLI_NAME} features setup|check|handoff [options]\n`,
+    usageFor("features"),
   );
 }
 
@@ -803,7 +821,7 @@ async function commandCi(
 ) {
   if (args[0] === "measurement-check") return commandMeasurementCheck(flags, options);
   if (args[0] !== "catalog-sync")
-    return result(2, "", `Usage: ${SAASFUNNELS_CLI_NAME} ci catalog-sync [--source <paths>] [--keep-prices <plan keys>] [--yes] [--force] [--dry-run] [--json]\n       ${SAASFUNNELS_CLI_NAME} ci measurement-check [--base <branch>] [--json] | --approve --action <name> [--used-by <names>] | --remove --action <name> | --print-workflow\n`);
+    return result(2, "", usageFor("ci"));
   const json = jsonMode(flags);
   const base = apiBaseUrl(options, flags);
   const interactive = !json && !hasFlag(flags, "non-interactive");
@@ -847,8 +865,7 @@ async function commandMeasurementCheck(flags: ParsedArgs["flags"], options: SaaS
   try {
     if (approve || remove) {
       if (approve && remove) return stop("Use --approve or --remove, not both.");
-      const { CI, GITHUB_ACTIONS } = env(options);
-      if ([CI, GITHUB_ACTIONS].some((value) => value && value !== "false"))
+      if (automated(options))
         return stop("Approve events on your own computer and commit the file. An automated run never changes the list.");
       const action = flagString(flags, "action");
       if (!action || action.length > 80 || !actionPattern.test(action)) return stop("Add --action with the customer action, such as --action report.export.");
@@ -926,7 +943,7 @@ async function commandCatalog(
   return result(
     2,
     "",
-    `Usage: ${SAASFUNNELS_CLI_NAME} catalog discover|validate|diff|sync\n`,
+    usageFor("catalog"),
   );
 }
 
@@ -941,7 +958,7 @@ async function commandEventsValidate(
     return result(
       2,
       "",
-      `Usage: ${SAASFUNNELS_CLI_NAME} events validate <file> [--source direct|posthog|segment]\n`,
+      usageFor("events validate"),
     );
 
   const source = sourceFlag(flags);
@@ -972,7 +989,7 @@ async function commandEventSequence(
 ) {
   const path = flagString(flags, "sequence");
   if (!path || args.length)
-    return result(2, "", `Usage: ${SAASFUNNELS_CLI_NAME} events validate --sequence <file> [--json]\n`);
+    return result(2, "", usageFor("events validate"));
   let report: ReturnType<typeof checkEventSequence>;
   try {
     report = checkEventSequence(await readJsonFile(path, options));
@@ -1180,7 +1197,7 @@ async function commandFunnels(
   if (subcommand === "verify") return commandFunnelVerify(funnelId, flags, options);
   const check = flagString(flags, "check");
   if (subcommand !== "types" || !funnelId || ("check" in flags && (!check || "out" in flags)))
-    return result(1, "", `Usage: ${SAASFUNNELS_CLI_NAME} funnels types <funnel_id> [--out <path> | --check <installed-types-path> [--json]]\n       ${SAASFUNNELS_CLI_NAME} funnels verify <funnel_id> --environment test [--json]\n`);
+    return result(1, "", usageFor("funnels"));
   if (!/^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(funnelId))
     return result(1, "", "That isn't a Funnel ID. Copy it from the Funnel's Studio link.\n");
   const body = await developerGet(`/api/developer-tools/funnels/${funnelId}/definition`, flags, options);
@@ -1252,10 +1269,41 @@ async function commandEventsDiscover(flags: ParsedArgs["flags"], options: SaaSFu
   ].join("\n"));
 }
 
+/* The Funnel, site and environment someone asked about (LEA-2997). */
+function installationQuestion(flags: ParsedArgs["flags"]) {
+  const environment = flagString(flags, "environment");
+  if (!("funnel-id" in flags))
+    return "site" in flags || "environment" in flags ? { error: "Add --funnel-id to check a site or an environment. Copy it from the Funnel's Studio link." } : {};
+  const funnelId = flagString(flags, "funnel-id");
+  if (!funnelId || !uuidPattern.test(funnelId)) return { error: "--funnel-id needs a Funnel ID. Copy it from the Funnel's Studio link." };
+  const site = siteAddress(flagString(flags, "site") ?? "");
+  if ("site" in flags && !site) return { error: "--site needs the site's full address, such as https://app.example.com." };
+  if ("environment" in flags && environment !== "test" && environment !== "production") return { error: "--environment is test or production." };
+  return { asked: { environment: environment as CheckEnvironment | undefined, funnelId: funnelId.toLowerCase(), site } };
+}
+
+/* Each line on its own, so a checked address or link isn't cut as a token. */
+function installationText({ fix, funnel, shown, site, studio_url: studio }: InstallationCheck) {
+  return [
+    "",
+    ...(site.address ? [`Site: ${site.address}`] : []),
+    ...[
+      `- Installed on the site: ${plain(site.state)}. ${site.detail}`,
+      `- Funnel${funnel.name ? ` "${funnel.name}"` : ""}: ${plain(funnel.state)}. ${funnel.detail}`,
+      ...shown.map((item) => `- Shown in ${environmentNames[item.environment]}: ${plain(item.state)}. ${item.detail}`),
+      ...(fix ? ["", `Fix first: ${fix.detail}`] : []),
+    ].map(redactOutput),
+    ...(fix?.link ? [fix.link] : []),
+    ...(studio ? ["", `Studio, for workspace members: ${studio}`] : []),
+  ].join("\n");
+}
+
 /* The same scan, compared with what the workspace received. */
 async function commandDoctorCoverage(flags: ParsedArgs["flags"], options: SaaSFunnelsCliOptions) {
   const stop = (message: string) =>
     jsonMode(flags) ? jsonResult(2, { error: message, ok: false }) : result(2, "", `${message}\n`);
+  const { asked, error: unclear } = installationQuestion(flags);
+  if (unclear) return stop(unclear);
   const { error, scan } = await scanAction(flags, options);
   if (!scan) return stop(error!);
   let check: ReturnType<typeof compareMeasurement>;
@@ -1264,25 +1312,32 @@ async function commandDoctorCoverage(flags: ParsedArgs["flags"], options: SaaSFu
     if (typeof workspaceId !== "string" || !workspaceId) return stop("SaaSFunnels didn't confirm the workspace for this key.");
     const wanted = flagString(flags, "workspace-id");
     if (wanted && wanted !== workspaceId) return stop("This key belongs to another workspace.");
-    const body = await developerGet("/api/developer-tools/measurement/coverage", flags, options, coverageRequest(scan, { featureKey: flagString(flags, "feature"), label: flagString(flags, "label") }));
-    check = compareMeasurement(scan, { coverage: body.data?.coverage, workspaceId });
+    const [body, site] = await Promise.all([
+      developerGet("/api/developer-tools/measurement/coverage", flags, options, coverageRequest(scan, { featureKey: flagString(flags, "feature"), funnelId: asked?.funnelId, label: flagString(flags, "label") })),
+      asked?.site
+        ? developerGet("/api/developer-tools/setup/install-status", flags, options).catch(() => ({ data: undefined }))
+        : { data: undefined },
+    ]);
+    const coverage = body.data?.coverage;
+    check = compareMeasurement(scan, { coverage, workspaceId });
+    if (asked) check = withInstallation(check, checkInstallation(asked, { apiBaseUrl: apiBaseUrl(options, flags), automated: automated(options), coverage, now: new Date(), site: site.data, workspaceId }));
   } catch (failure) {
     if (failure instanceof MeasurementCheckError) return stop(failure.message);
     /* Still useful without a key: what the code shows, and nothing more. */
     check = compareMeasurement(scan, { reason: failure instanceof Error ? failure.message : "The workspace couldn't be read." });
+    if (asked) check = withInstallation(check, installationNotChecked(asked));
   }
   const code = measurementExitCode(check.verdict);
   if (jsonMode(flags)) return jsonResult(code, check);
-  return result(code, [
+  const events = [
     `${check.action}: ${check.verdict === "covered" ? "every step arrives" : check.verdict === "missing" ? "something needs fixing" : "couldn't confirm every step"}`,
     ...Object.entries(check.steps).map(([step, { detail, finding }]) => `- ${step}: ${plain(finding)}. ${detail}`),
     ...(check.workspace.reason ? [`- Workspace not checked: ${check.workspace.reason}`] : []),
     ...check.limitations.map((item) => `- ${item}`),
     ...(check.change?.kind === "add_event" ? changeText(check.change as MeasurementScan["change"]) : check.change ? ["", (check.change as { detail: string }).detail] : []),
-    "",
-    `Next: ${check.next_check}`,
-    "",
-  ].join("\n"));
+  ].join("\n");
+  const next = `\n\nNext: ${check.next_check}\n`;
+  return { exitCode: code, stderr: "", stdout: `${redactOutput(events)}${check.installation ? `\n${installationText(check.installation)}` : ""}${redactOutput(next)}` };
 }
 
 async function commandDoctor(
@@ -1582,7 +1637,7 @@ async function commandMcp(
     });
     return result(0);
   }
-  return result(2, "", `Usage: ${SAASFUNNELS_CLI_NAME} mcp serve\n`);
+  return result(2, "", usageFor("mcp serve"));
 }
 
 async function commandPlans(

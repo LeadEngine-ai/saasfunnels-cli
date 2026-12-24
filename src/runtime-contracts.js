@@ -15,7 +15,8 @@ function exampleExportEvents(attemptId = "att_4f9c2b7d1e6a8035bc21") {
 }
 var exampleCode = `// attemptId: made once when the customer starts, and reused for every retry.
 // tryNumber: 1, then 2, and so on, from your own saved job.
-export async function exportReport({ account, user, report, attemptId, tryNumber }) {
+// funnel: only when a Funnel checklist item started this. See below.
+export async function exportReport({ account, user, report, attemptId, tryNumber, funnel }) {
   const track = (name, id, fields, details = {}) =>
     sendEvent({
       event_id: \`report.export:\${attemptId}:\${id}\`,
@@ -24,7 +25,7 @@ export async function exportReport({ account, user, report, attemptId, tryNumber
       user_id: user.id,
       timestamp: new Date().toISOString(),
       ...fields,
-      properties: { action: "report.export", attempt_id: attemptId, ...details },
+      properties: { ...funnel, action: "report.export", attempt_id: attemptId, app_build: process.env.APP_BUILD, ...details },
     });
 
   track("report_export_attempted", "attempted", { event_kind: "product_action" });
@@ -44,7 +45,7 @@ export async function exportReport({ account, user, report, attemptId, tryNumber
     return { status: "ready", file };
   } catch (error) {
     track("report_export_failed", \`failed:\${tryNumber}\`, { semantic_type: "support_friction" }, {
-      reason_code: error.name === "TimeoutError" ? "timeout" : "export_error",
+      reason_code: error.name === "TimeoutError" ? "timeout" : "app_error",
     });
     throw error;
   }
@@ -105,6 +106,33 @@ The first try times out and the second works. SaaSFunnels receives one attempt, 
 \`\`\`json
 ${JSON.stringify(exampleExportEvents(), null, 2)}
 \`\`\`
+
+### When a Funnel checklist item starts the action
+
+SaaSFunnels can then say which step a failure came from. In the app's \`onChecklistAction\`, send the visit to your own server with the request:
+
+\`\`\`js
+const funnel = {
+  funnel_journey_id: request.journeyId,
+  funnel_version_id: request.funnel.versionId,
+  funnel_item: request.itemKey,
+};
+\`\`\`
+
+- On your server, copy only these three fields out of the request, because a browser can send anything. Pass them to the events above as \`funnel\`. They only label an event. Never use them to decide who may do what.
+- A failure is linked only when the account, Test or Live, Funnel version and item all match the visit SaaSFunnels recorded, and one press fits one attempt within 15 minutes. Otherwise it is reported as unlinked, with the reason.
+- In Test, also send \`environment: "test"\` in \`properties\`.
+- Use one of these reasons, because no others are kept there. Your app: \`timeout\`, \`app_error\`, \`check_failed\`. The customer's input: \`invalid_input\`, \`missing_input\`, \`input_too_large\`, \`unsupported_format\`. Their plan: \`plan_excluded\`, \`not_in_plan\`, \`limit_reached\`, \`trial_ended\`. Another provider: \`provider_error\`, \`provider_timeout\`, \`provider_unavailable\`, \`provider_refused\`.
+- Send these only for the request that failed. Don't add a page-wide error listener.
+
+### Say which release of the app was running
+
+\`app_build\` is optional. With it, SaaSFunnels can say whether the app or the Funnel changed when the action began to fail.
+
+- Set it on your server from your own release or a short commit, such as \`2026.12.24-3\` or \`a1b2c3d\`. Never take it from the browser.
+- Use a version, date, build number or short commit, up to 31 characters. \`v\`, \`r\`, \`release\` or \`build\` can come first, and \`beta\`, \`rc\`, \`canary\` or \`hotfix\` can follow. Shorten a full commit to its first 12 characters, and put a \`v\` in front of a four-part version such as \`v1.4.2.310\`.
+- Anything else is blanked before it's stored, such as a name, hostname, email, id or key, or a version with \`prod\` at the end.
+- Send the same label on every event from one release. It isn't the SaaSFunnels SDK version or the Funnel version. Never use it to decide who may do what.
 
 ### When to stop and say so
 
@@ -568,6 +596,21 @@ function getDirectApiAgentHandoff({
 }
 
 import { createHash } from "node:crypto";
+
+var commit = "(?=\\d*[a-f])[0-9a-f]{7,12}";
+var stage = "(?:alpha|beta|rc|pre|preview|canary|nightly|hotfix|build|dev)[-.]?\\d{0,4}";
+var appBuildPattern = new RegExp(`^(?:(?:v|r|rel|release|build)[-.]?)?(?:\\d{1,8}|${commit})(?:[-.+](?:\\d{1,8}|g?${commit}|${stage}))*$`, "i");
+var personalNumberPattern = /^(?:\d{3}[-.]\d{4}|(?:\d{1,3}\.){3}\d{1,3}|19\d\d[-.]\d{1,2}[-.]\d{1,2})$/;
+var startsWithDate = /^20[2-9]\d(?:[-.](?:0?[1-9]|1[0-2])(?!\d)|(?:0[1-9]|1[0-2])[0-3]\d(?!\d))/;
+function isLongNumber(label) {
+  const digits = /^[\d.+-]+$/.test(label) ? label.replace(/\D/g, "").length : 0;
+  return digits > 14 || digits > 8 && !startsWithDate.test(label);
+}
+function readAppBuild(value, identifiers = []) {
+  const label = typeof value === "number" ? String(value) : value;
+  if (typeof label !== "string" || label.length > 31 || !appBuildPattern.test(label)) return null;
+  return personalNumberPattern.test(label) || isLongNumber(label) || identifiers.includes(label) ? null : label;
+}
 
 var uuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
 function parseCancellationComplaintReference(raw) {
@@ -1035,7 +1078,7 @@ function redactPayload(value, depth = 0, options = {}) {
   for (const [key2, nestedValue] of Object.entries(
     value
   )) {
-    redacted2[key2] = isSensitiveKey(key2, options) ? "[redacted]" : isRawNavigationKey(key2) ? sanitizeUrl(nestedValue) : preservesIdentifierValue(key2, options) ? nestedValue : redactPayload(nestedValue, depth + 1, options);
+    redacted2[key2] = isSensitiveKey(key2, options) || key2 === "app_build" && nestedValue != null && readAppBuild(nestedValue) === null ? "[redacted]" : isRawNavigationKey(key2) ? sanitizeUrl(nestedValue) : preservesIdentifierValue(key2, options) ? nestedValue : redactPayload(nestedValue, depth + 1, options);
   }
   return redacted2;
 }
@@ -2213,7 +2256,7 @@ var journeyPlaybooks = [
 2. Find where it happens. ${funnelId ? `Start with Funnel ${funnelId}.` : "If it's in a Funnel, find that one with list_funnels."} If it's in the app, such as an export that fails after someone upgrades, work on ${action ? `the action ${action}` : "that one action"} and skip step 3.
 3. In a Funnel: call get_funnel_results for the agreed window, then:
 ${failureReview}
-4. In the app: call get_measurement_coverage with goal.action. If failures are recorded, read the code that handles that failure and the plan or entitlement check in front of it. If they aren't, say that nobody can tell how often it fails yet, and suggest recording it before guessing at a cause. A finished action, a paid invoice or an upgrade never proves the customer could use the feature.
+4. In the app, use get_measurement_coverage with goal.action only to find gaps in recording. Setup counts can include both Test and Live. If hosted MCP offers get_action_failures, pass the same goal.action and the chosen environment. It covers this workspace over 30 days. Check the returned scope before reporting counts. Only a linked failure identifies a Funnel step and version. If the scope doesn't match or the report is unavailable, say what you couldn't check. Inspect the code that handles the failure and the plan or entitlement check in front of it. A finished action, a paid invoice or an upgrade never proves the customer could use the feature.
 5. Report one finding: what customers hit, how many out of how many, on which release and dates, and what is still unknown. Separate what was counted from what you think caused it.
 6. Recommend one of these and wait for a yes:
    - Code repair: the app or form refuses, times out or errors. Name the file and the smallest fix.
@@ -2236,11 +2279,12 @@ ${reviewRules}`;
       return `Goal: SaaSFunnels can tell when customers try ${action || "one valuable action"}, get stopped, fail, recover and finish.
 
 1. Choose one action. ${action ? `Use ${action}.` : "Pick the one where a customer gets the result they pay for, or pays, such as exporting a report, importing contacts or inviting a teammate."} Skip page views, menus, toggles and anything nobody would act on. If the change you're making has no such action, stop and add nothing.
-2. ${connect} Call get_measurement_coverage with goal.action. In the repository, run \`npx --yes saasfunnels@latest events discover --action ${action || "<action>"} --json\` (version 0.29 or newer). It reads the code on this computer only. Code it can't follow is unknown, not missing.
-3. If everything that matters is already recorded, say so and stop. Keep events that already arrive, with their names.
-4. Call generate_direct_api_handoff with the same goal for the exact events and properties. Show the founder the events you'd add, where each goes and why, then wait for a yes.
-5. Add only those events, in the server code that knows the result. Use one attempt_id from the first try through every retry. A tracking failure must never stop the customer's action. A browser event can show an attempt, never a finished result or a payment.
-6. Check the events with \`npx --yes saasfunnels@latest events validate --sequence <file> --json\`, run the app's own tests, then follow verify_customer_journey in Test.
+2. First run \`npx --yes saasfunnels@latest events discover --action ${action || "<action>"} --json\` (version 0.29 or newer). It reads the code on this computer only. Code it can't follow is unknown, not missing. A call in code doesn't prove an event arrived.
+3. Without access, report the local findings and stop. ${connect} With permission to compare and an existing CLI login, run \`npx --yes saasfunnels@latest doctor --coverage --action ${action || "<action>"} --workspace-id <workspace_id> --json\`. With authorized MCP instead, call get_measurement_coverage with goal.action and the known event names and steps in goal.events. Keep code and file paths local. Never create a key for this check.
+4. If everything that matters is already recorded, say so and stop. Keep events that already arrive, with their names. If code sends an event but its arrival is unknown, check it in Test before suggesting another event.
+5. For a missing event, use generate_direct_api_handoff with the same goal when available. Otherwise show the single change suggested by the coverage check. Show the founder the events you'd add, where each goes and why, then wait for a yes.
+6. Add only those events, in the server code that knows the result. Use one attempt_id from the first try through every retry. A tracking failure must never stop the customer's action. A browser event can show an attempt, never a finished result or a payment.
+7. Check the events with \`npx --yes saasfunnels@latest events validate --sequence <file> --json\`, run the app's own tests, then follow verify_customer_journey in Test.
 
 ${reviewRules}`;
     },
@@ -2264,8 +2308,8 @@ ${reviewRules}`;
 1. ${connect} Use Test and test accounts only. Never fall back to Live, and stop if the app is pointed at Live.
 2. Agree what should happen before you start: one failure, one retry of the same attempt, one finished result, and anything a plan should block.
 3. For the events, check the sequence with \`npx --yes saasfunnels@latest events validate --sequence <file> --json\` (version 0.29 or newer). This checks the file. It doesn't show that SaaSFunnels received anything.
-4. If the journey includes a Funnel, save the counts before you start with \`npx --yes saasfunnels@latest funnels verify ${funnel} --environment test --json\`. Go through the Funnel in the app, or ask the founder to when it needs their sign-in. Run it again with \`--since <file>\`, and \`--expect <file>\` for the result you agreed.
-5. Call get_measurement_coverage with goal.action and check that the events arrived and that the retry belongs to the same attempt. Check that the finished result happened once. If the action changes access, sends a receipt or gives a refund, check that too.
+4. If the journey includes a Funnel, choose its published version from get_funnel_results in Test and use the same workspace, version and 30-day window throughout. Before starting, save the output of \`npx --yes saasfunnels@latest funnels verify ${funnel} --environment test --workspace-id <workspace_id> --version-id <funnel_version_id> --json\`. After the agreed Test visit, repeat that command with \`--since <file>\`, and \`--expect <file>\` for the result you agreed. Check recoveries in get_funnel_results with the same funnel_version_id and Test window. Stop on a scope mismatch.
+5. Use get_measurement_coverage only to find gaps in recording. Setup counts can include both Test and Live. Neither totals nor a local file prove that this retry arrived. For an app action, if hosted MCP offers get_action_failures, check the action in Test. Confirm recovery only when Test evidence links the failure and later success to the same attempt. Check that the action finished exactly once. If either part can't be established, report that part as not checked. If the action changes access, sends a receipt or gives a refund, check that too.
 6. Report each part as confirmed, not confirmed or not checked. A command that couldn't run is not checked, not a failure. Say what to fix, or that it's ready for the owner to review.
 
 ${reviewRules}`;
