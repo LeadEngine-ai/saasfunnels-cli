@@ -54,7 +54,9 @@ This writes the Funnel playbooks for your agent and connects it to the hosted Sa
 - **Cursor:** adds the `saasfunnels` server to `.cursor/mcp.json` and keeps your other servers.
 - **Codex:** prints the steps to add the server in Codex's settings.
 
-Running it again is safe. Add `--no-mcp` to write only the playbooks. The playbooks are also MCP prompts: `set_up`, which sets up SaaSFunnels in each of your repos part by part with one yes from you for every change to Stripe, GitHub or your sites, `launch_funnel`, `add_cancellation_flow`, `recover_failed_payments`, `edit_funnel`, `improve_funnel`, `build_custom_designed_funnel`, and `sync_catalog`, which makes the Catalog match your pricing code and Stripe, drafts every fix for you to publish, and turns on automatic catalog sync.
+Running it again is safe. Add `--no-mcp` to write only the playbooks. The playbooks are also MCP prompts: `set_up`, which sets up SaaSFunnels in each of your repos part by part with one yes from you for every change to Stripe, GitHub or your sites, `launch_funnel`, `add_cancellation_flow`, `recover_failed_payments`, `edit_funnel`, `improve_funnel`, `build_custom_designed_funnel`, `diagnose_conversion_friction`, `instrument_customer_journey`, `verify_customer_journey`, and `sync_catalog`, which makes the Catalog match your pricing code and Stripe, drafts every fix for you to publish, and turns on automatic catalog sync.
+
+You don't need those names. Tell your agent "customers say the export fails" and it checks what failed, who recovered and what isn't recorded, then suggests one fix. When it builds or reviews something customers rely on, it suggests only the events that action is missing. It asks before changing code, a draft or anything live.
 
 When a requested starter is unavailable, the `launch_funnel` playbook asks your agent to explain the limitation and get your approval before switching to another starter, a blank draft, or your own app components. Share an existing Studio link to keep editing that Funnel.
 

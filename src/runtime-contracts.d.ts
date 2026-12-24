@@ -72,6 +72,18 @@ export const stepWords: Record<MeasurementStep, {
 }>;
 export function exampleExportEvents(attemptId?: string): Array<Record<string, unknown>>;
 
+export type JourneyPlaybook = {
+  arguments: Array<{ description: string; name: string; required: boolean }>;
+  description: string;
+  name: string;
+  render: (args: Record<string, unknown>) => string;
+  title: string;
+};
+/** Why customers get stuck, what to record and how to retest it (LEA-3000). */
+export const journeyPlaybooks: JourneyPlaybook[];
+export const failureReview: string;
+export const journeyWorkflow: string;
+
 export type HandoffMeasurement = {
   action: string;
   label: string;
