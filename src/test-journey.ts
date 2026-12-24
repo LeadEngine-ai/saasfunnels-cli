@@ -143,6 +143,9 @@ function savedReport(value: unknown, base: { funnel: { funnel_id: string }; rele
     throw new TestJourneyError("--since needs the JSON from an earlier funnels verify, run without --since.");
   if (saved.workspace_id !== base.workspace_id || saved.funnel.funnel_id !== base.funnel.funnel_id || saved.release?.funnel_version_id !== base.release?.funnel_version_id)
     throw new TestJourneyError("The saved check is for another workspace, Funnel or version. Save a new one first.");
+  /* A hidden key matches nothing, so its old visits would look new. */
+  if ([...saved.evidence.steps.map((step) => step.step_key), ...(saved.evidence.actions ?? []).map((action) => action.action_key)].some((key) => key.includes("[redacted")))
+    throw new TestJourneyError("The saved check hides a step or action key, so it can't be compared. Shorten that key, then save a new one.");
   return saved;
 }
 

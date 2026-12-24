@@ -82,6 +82,21 @@ describe("funnels verify", () => {
     expect(older).toMatchObject({ code: 2, report: { error: expect.stringContaining("too old") } });
   });
 
+  it.each(["step_1b2c3d4e-5f60-4711-8222-933344445555", workspace])("matches a long key such as %s with the saved check", async (key) => {
+    const seen = { actions: [{ ...action("failed", 3), action_key: key }], displays: 5, journeys: 5, steps: [{ completed: 2, reached: 5, step_key: key }] };
+    const saved = await verify(journey(seen));
+    const again = await verify(journey(seen), { args: ["--since", "before.json"], files: { "before.json": saved.report } });
+    expect(again.report.evidence).toMatchObject({ actions: [], steps: [{ completed: 0, reached: 0, step_key: key }] });
+  });
+
+  it("still hides a key that looks like a secret, and won't compare without it", async () => {
+    const seen = { journeys: 1, steps: [{ completed: 0, reached: 1, step_key: "sk_live_example12345" }] };
+    const saved = await verify(journey(seen));
+    expect(JSON.stringify(saved.report)).not.toContain("sk_live_example12345");
+    const again = await verify(journey(seen), { args: ["--since", "before.json"], files: { "before.json": saved.report } });
+    expect(again).toMatchObject({ code: 2, report: { error: expect.stringContaining("hides a step or action key") } });
+  });
+
   it("keeps unread evidence unknown and reversed outcomes unconfirmed", async () => {
     expect((await verify(journey({ actions: null, journeys: 1, outcomes: { reversed: null, verified: null } }))).report.results)
       .toMatchObject({ confirmed_outcome: { state: "unknown" }, successful_retry: { state: "unknown" } });

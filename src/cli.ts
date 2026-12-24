@@ -128,6 +128,9 @@ const pathValuedKeys = new Set([
 // Workspace, Funnel and version IDs aren't secrets, and a saved report is
 // compared by them. Only a real UUID is kept; anything else is redacted.
 const idValuedKeys = new Set(["funnel_id", "funnel_version_id", "workspace_id"]);
+// Step and action keys are matched the same way, and Studio makes long ones.
+const journeyKeys = new Set(["action_key", "step_key"]);
+const journeyKeyPattern = /^(?!(?:pv|sk|pk|rk|whsec|xox[baprs]|gh[pousr])_)[a-z][a-z0-9_-]{0,127}$/;
 const uuidPattern = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
 
 // Flags that never take a value, so `--json setup` keeps `setup` as a word.
@@ -196,7 +199,7 @@ function result(exitCode: number, stdout = "", stderr = ""): SaaSFunnelsCliResul
  */
 function redactStructured(value: unknown, key?: string): unknown {
   if (typeof value === "string") {
-    return key && (pathValuedKeys.has(key) || (idValuedKeys.has(key) && uuidPattern.test(value)))
+    return key && (pathValuedKeys.has(key) || (idValuedKeys.has(key) && uuidPattern.test(value)) || (journeyKeys.has(key) && (uuidPattern.test(value) || journeyKeyPattern.test(value))))
       ? value
       : redactOutput(value);
   }
@@ -887,7 +890,7 @@ async function commandMeasurementCheck(flags: ParsedArgs["flags"], options: SaaS
   } catch (error) {
     if (error instanceof MeasurementListError) return stop(error.message);
     const message = error instanceof Error ? error.message : "";
-    return stop(/^Feature discovery needs/.test(message) ? message : "Couldn't read this app's code. Run this inside its Git repository.");
+    return stop(/^(?:Feature discovery needs|Unsupported source)/.test(message) ? message : "Couldn't read this app's code. Run this inside its Git repository.");
   }
 }
 
