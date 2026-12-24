@@ -142,6 +142,25 @@ describe("SaaSFunnels CLI contract", () => {
     );
   });
 
+  it("prints a command's usage in the same words as the full help", async () => {
+    const help = (await runSaaSFunnelsCli(["help"])).stdout.split("\n").map((line) => line.trim());
+    const cases: Array<[string[], string]> = [
+      [["agent"], "agent install"], [["events"], "events"], [["events", "validate"], "events validate"],
+      [["events", "validate", "--sequence"], "events validate"], [["features"], "features"], [["catalog"], "catalog"],
+      [["ci"], "ci"], [["funnels"], "funnels"], [["mcp"], "mcp serve"],
+    ];
+    for (const [args, command] of cases) {
+      const { exitCode, stderr } = await runSaaSFunnelsCli(args);
+      const expected = help.filter((line) => line.startsWith(`saasfunnels ${command} `));
+      expect(expected.length, command).toBeGreaterThan(0);
+      expect(exitCode, command).not.toBe(0);
+      expect(stderr.replace("Usage: ", "").trim().split("\n").map((line) => line.trim()), command).toEqual(expected);
+    }
+    const { stderr } = await runSaaSFunnelsCli(["events", "validate"]);
+    expect(stderr).toContain("--source direct|posthog|segment");
+    expect(stderr).toContain("--sequence <file>");
+  });
+
   it("runs the stable live verify checks with the public environment names", async () => {
     const calls: string[] = [];
     const fetchImpl = vi.fn(

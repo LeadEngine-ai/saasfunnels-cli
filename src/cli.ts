@@ -255,14 +255,14 @@ Usage:
   ${SAASFUNNELS_CLI_NAME} catalog validate [file] [--json]
   ${SAASFUNNELS_CLI_NAME} catalog sync [--source <paths>] [--keep-prices <plan keys>] [--dry-run] [--send] [--json]
   ${SAASFUNNELS_CLI_NAME} catalog diff [feature setup options]
-  ${SAASFUNNELS_CLI_NAME} ci catalog-sync [--source <paths>] [--keep-prices <plan keys>] [--yes] [--force] [--dry-run] [--json]
+  ${SAASFUNNELS_CLI_NAME} ci catalog-sync [--source <paths>] [--keep-prices <plan keys>] [--yes] [--force] [--dry-run] [--no-browser] [--non-interactive] [--json]
   ${SAASFUNNELS_CLI_NAME} ci measurement-check [--base <branch>] [--json] | --approve --action <name> [--used-by <names>] | --remove --action <name> | --print-workflow
   ${SAASFUNNELS_CLI_NAME} doctor [--events] [--mappings] [--destinations] [--signals] [--json]
-  ${SAASFUNNELS_CLI_NAME} doctor --coverage --action <name> [--feature <key>] [--workspace-id <id>] [--json]
+  ${SAASFUNNELS_CLI_NAME} doctor --coverage --action <name> [--feature <key>] [--label <text>] [--workspace-id <id>] [--json]
   ${SAASFUNNELS_CLI_NAME} readiness [--json]
   ${SAASFUNNELS_CLI_NAME} verify [--event <file>] [--catalog <file>] [--live] [--json]
   ${SAASFUNNELS_CLI_NAME} funnels types <funnel_id> [--out <path> | --check <installed-types-path> [--json]]
-  ${SAASFUNNELS_CLI_NAME} funnels verify <funnel_id> --environment test [--version-id <id>] [--expect <file>] [--since <saved.json>] [--json]
+  ${SAASFUNNELS_CLI_NAME} funnels verify <funnel_id> --environment test [--version-id <id>] [--expect <file>] [--since <saved.json>] [--workspace-id <id>] [--json]
   ${SAASFUNNELS_CLI_NAME} mcp serve [--enable-send-test-event]
 
 Environment:
@@ -271,6 +271,14 @@ Environment:
   SAASFUNNELS_FUNNELS_SERVER_KEY  Test server key for Feature decisions; never expose it to a browser
   SAASFUNNELS_API_BASE_URL     defaults to ${SAASFUNNELS_DEFAULT_API_BASE_URL}; override for localhost, previews, or rollback
 `;
+}
+
+/* The lines of the full help for one command. Written once, so an option
+   can't be in one and missing from the other. */
+function usageFor(command: string) {
+  const start = `  ${SAASFUNNELS_CLI_NAME} ${command}`;
+  const lines = usage().split("\n").filter((line) => line === start || line.startsWith(`${start} `));
+  return `Usage: ${lines.map((line) => line.trim()).join("\n       ")}\n`;
 }
 
 function flagList(flags: ParsedArgs["flags"], name: string) {
@@ -371,7 +379,7 @@ async function commandAgentInstall(
     return result(
       2,
       "",
-      `Usage: ${SAASFUNNELS_CLI_NAME} agent install --target codex|claude-code|cursor|markdown\n`,
+      usageFor("agent install"),
     );
   const target = flagString(flags, "target");
   if (!target || !targetNames.has(target))
@@ -447,7 +455,7 @@ async function commandEvents(
   return result(
     2,
     "",
-    `Usage: ${SAASFUNNELS_CLI_NAME} events validate|sample|discover|send-test\n`,
+    usageFor("events"),
   );
 }
 
@@ -703,7 +711,7 @@ async function commandFeatures(
   return result(
     2,
     "",
-    `Usage: ${SAASFUNNELS_CLI_NAME} features setup|check|handoff [options]\n`,
+    usageFor("features"),
   );
 }
 
@@ -803,7 +811,7 @@ async function commandCi(
 ) {
   if (args[0] === "measurement-check") return commandMeasurementCheck(flags, options);
   if (args[0] !== "catalog-sync")
-    return result(2, "", `Usage: ${SAASFUNNELS_CLI_NAME} ci catalog-sync [--source <paths>] [--keep-prices <plan keys>] [--yes] [--force] [--dry-run] [--json]\n       ${SAASFUNNELS_CLI_NAME} ci measurement-check [--base <branch>] [--json] | --approve --action <name> [--used-by <names>] | --remove --action <name> | --print-workflow\n`);
+    return result(2, "", usageFor("ci"));
   const json = jsonMode(flags);
   const base = apiBaseUrl(options, flags);
   const interactive = !json && !hasFlag(flags, "non-interactive");
@@ -926,7 +934,7 @@ async function commandCatalog(
   return result(
     2,
     "",
-    `Usage: ${SAASFUNNELS_CLI_NAME} catalog discover|validate|diff|sync\n`,
+    usageFor("catalog"),
   );
 }
 
@@ -941,7 +949,7 @@ async function commandEventsValidate(
     return result(
       2,
       "",
-      `Usage: ${SAASFUNNELS_CLI_NAME} events validate <file> [--source direct|posthog|segment]\n`,
+      usageFor("events validate"),
     );
 
   const source = sourceFlag(flags);
@@ -972,7 +980,7 @@ async function commandEventSequence(
 ) {
   const path = flagString(flags, "sequence");
   if (!path || args.length)
-    return result(2, "", `Usage: ${SAASFUNNELS_CLI_NAME} events validate --sequence <file> [--json]\n`);
+    return result(2, "", usageFor("events validate"));
   let report: ReturnType<typeof checkEventSequence>;
   try {
     report = checkEventSequence(await readJsonFile(path, options));
@@ -1180,7 +1188,7 @@ async function commandFunnels(
   if (subcommand === "verify") return commandFunnelVerify(funnelId, flags, options);
   const check = flagString(flags, "check");
   if (subcommand !== "types" || !funnelId || ("check" in flags && (!check || "out" in flags)))
-    return result(1, "", `Usage: ${SAASFUNNELS_CLI_NAME} funnels types <funnel_id> [--out <path> | --check <installed-types-path> [--json]]\n       ${SAASFUNNELS_CLI_NAME} funnels verify <funnel_id> --environment test [--json]\n`);
+    return result(1, "", usageFor("funnels"));
   if (!/^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(funnelId))
     return result(1, "", "That isn't a Funnel ID. Copy it from the Funnel's Studio link.\n");
   const body = await developerGet(`/api/developer-tools/funnels/${funnelId}/definition`, flags, options);
@@ -1582,7 +1590,7 @@ async function commandMcp(
     });
     return result(0);
   }
-  return result(2, "", `Usage: ${SAASFUNNELS_CLI_NAME} mcp serve\n`);
+  return result(2, "", usageFor("mcp serve"));
 }
 
 async function commandPlans(
