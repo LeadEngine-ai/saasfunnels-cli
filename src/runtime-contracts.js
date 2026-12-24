@@ -15,7 +15,8 @@ function exampleExportEvents(attemptId = "att_4f9c2b7d1e6a8035bc21") {
 }
 var exampleCode = `// attemptId: made once when the customer starts, and reused for every retry.
 // tryNumber: 1, then 2, and so on, from your own saved job.
-export async function exportReport({ account, user, report, attemptId, tryNumber }) {
+// funnel: only when a Funnel checklist item started this. See below.
+export async function exportReport({ account, user, report, attemptId, tryNumber, funnel }) {
   const track = (name, id, fields, details = {}) =>
     sendEvent({
       event_id: \`report.export:\${attemptId}:\${id}\`,
@@ -24,7 +25,7 @@ export async function exportReport({ account, user, report, attemptId, tryNumber
       user_id: user.id,
       timestamp: new Date().toISOString(),
       ...fields,
-      properties: { action: "report.export", attempt_id: attemptId, ...details },
+      properties: { ...funnel, action: "report.export", attempt_id: attemptId, app_build: process.env.APP_BUILD, ...details },
     });
 
   track("report_export_attempted", "attempted", { event_kind: "product_action" });
@@ -44,7 +45,7 @@ export async function exportReport({ account, user, report, attemptId, tryNumber
     return { status: "ready", file };
   } catch (error) {
     track("report_export_failed", \`failed:\${tryNumber}\`, { semantic_type: "support_friction" }, {
-      reason_code: error.name === "TimeoutError" ? "timeout" : "export_error",
+      reason_code: error.name === "TimeoutError" ? "timeout" : "app_error",
     });
     throw error;
   }
@@ -105,6 +106,33 @@ The first try times out and the second works. SaaSFunnels receives one attempt, 
 \`\`\`json
 ${JSON.stringify(exampleExportEvents(), null, 2)}
 \`\`\`
+
+### When a Funnel checklist item starts the action
+
+SaaSFunnels can then say which step a failure came from. In the app's \`onChecklistAction\`, send the visit to your own server with the request:
+
+\`\`\`js
+const funnel = {
+  funnel_journey_id: request.journeyId,
+  funnel_version_id: request.funnel.versionId,
+  funnel_item: request.itemKey,
+};
+\`\`\`
+
+- On your server, copy only these three fields out of the request, because a browser can send anything. Pass them to the events above as \`funnel\`. They only label an event. Never use them to decide who may do what.
+- A failure is linked only when the account, Test or Live, Funnel version and item all match the visit SaaSFunnels recorded, and one press fits one attempt within 15 minutes. Otherwise it is reported as unlinked, with the reason.
+- In Test, also send \`environment: "test"\` in \`properties\`.
+- Use one of these reasons, because no others are kept there. Your app: \`timeout\`, \`app_error\`, \`check_failed\`. The customer's input: \`invalid_input\`, \`missing_input\`, \`input_too_large\`, \`unsupported_format\`. Their plan: \`plan_excluded\`, \`not_in_plan\`, \`limit_reached\`, \`trial_ended\`. Another provider: \`provider_error\`, \`provider_timeout\`, \`provider_unavailable\`, \`provider_refused\`.
+- Send these only for the request that failed. Don't add a page-wide error listener.
+
+### Say which release of the app was running
+
+\`app_build\` is optional. With it, SaaSFunnels can say whether the app or the Funnel changed when the action began to fail.
+
+- Set it on your server from your own release or a short commit, such as \`2026.12.24-3\` or \`a1b2c3d\`. Never take it from the browser.
+- Use a version, date, build number or short commit, up to 31 characters. \`v\`, \`r\`, \`release\` or \`build\` can come first, and \`beta\`, \`rc\`, \`canary\` or \`hotfix\` can follow. Shorten a full commit to its first 12 characters, and put a \`v\` in front of a four-part version such as \`v1.4.2.310\`.
+- Anything else is blanked before it's stored, such as a name, hostname, email, id or key, or a version with \`prod\` at the end.
+- Send the same label on every event from one release. It isn't the SaaSFunnels SDK version or the Funnel version. Never use it to decide who may do what.
 
 ### When to stop and say so
 
@@ -568,6 +596,21 @@ function getDirectApiAgentHandoff({
 }
 
 import { createHash } from "node:crypto";
+
+var commit = "(?=\\d*[a-f])[0-9a-f]{7,12}";
+var stage = "(?:alpha|beta|rc|pre|preview|canary|nightly|hotfix|build|dev)[-.]?\\d{0,4}";
+var appBuildPattern = new RegExp(`^(?:(?:v|r|rel|release|build)[-.]?)?(?:\\d{1,8}|${commit})(?:[-.+](?:\\d{1,8}|g?${commit}|${stage}))*$`, "i");
+var personalNumberPattern = /^(?:\d{3}[-.]\d{4}|(?:\d{1,3}\.){3}\d{1,3}|19\d\d[-.]\d{1,2}[-.]\d{1,2})$/;
+var startsWithDate = /^20[2-9]\d(?:[-.](?:0?[1-9]|1[0-2])(?!\d)|(?:0[1-9]|1[0-2])[0-3]\d(?!\d))/;
+function isLongNumber(label) {
+  const digits = /^[\d.+-]+$/.test(label) ? label.replace(/\D/g, "").length : 0;
+  return digits > 14 || digits > 8 && !startsWithDate.test(label);
+}
+function readAppBuild(value, identifiers = []) {
+  const label = typeof value === "number" ? String(value) : value;
+  if (typeof label !== "string" || label.length > 31 || !appBuildPattern.test(label)) return null;
+  return personalNumberPattern.test(label) || isLongNumber(label) || identifiers.includes(label) ? null : label;
+}
 
 var uuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
 function parseCancellationComplaintReference(raw) {
@@ -1035,7 +1078,7 @@ function redactPayload(value, depth = 0, options = {}) {
   for (const [key2, nestedValue] of Object.entries(
     value
   )) {
-    redacted2[key2] = isSensitiveKey(key2, options) ? "[redacted]" : isRawNavigationKey(key2) ? sanitizeUrl(nestedValue) : preservesIdentifierValue(key2, options) ? nestedValue : redactPayload(nestedValue, depth + 1, options);
+    redacted2[key2] = isSensitiveKey(key2, options) || key2 === "app_build" && nestedValue != null && readAppBuild(nestedValue) === null ? "[redacted]" : isRawNavigationKey(key2) ? sanitizeUrl(nestedValue) : preservesIdentifierValue(key2, options) ? nestedValue : redactPayload(nestedValue, depth + 1, options);
   }
   return redacted2;
 }

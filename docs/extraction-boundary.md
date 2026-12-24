@@ -13,7 +13,7 @@ This repository is a clean, history-free extraction of the public SaaSFunnels CL
 
 The CLI executable and library export are built from the same source revision and version. The release verifier installs the exact tarball, imports the library through package exports, and asserts that the hosted registry contains no write tools. The application must pin an exact published prerelease rather than copy or deep-import this source.
 
-The shared runtime contract code in `src/runtime-contracts.js` is built from one reviewed entry in the private application, `lib/developer-tools/cli-runtime.ts`, with `npm run sync:contracts -- <app checkout>`. The script refuses modules outside the event, readiness, Feature and measurement contracts. The file contains no imports back into the private repository. Don't edit it by hand.
+The shared runtime contract code in `src/runtime-contracts.js` is built from one reviewed entry in the private application, `lib/developer-tools/cli-runtime.ts`, with `npm run sync:contracts -- <app checkout>`. Add `--check` to see whether the two still match without changing anything, and run that before each release. The script refuses modules outside the event, readiness, Feature and measurement contracts. The file contains no imports back into the private repository. Don't edit it by hand.
 
 ## Intentionally private and not extracted
 
