@@ -104,45 +104,56 @@ function suppliedLink(goal: string, link?: string) {
   return links[0];
 }
 
+/* One page, one Funnel. This comes before create_funnel_draft (LEA-3013). */
+const websitePageCheck = `Before creating anything, check whether this page already has a Funnel. Find likely matches with list_funnels, read each with get_funnel_definition, and compare its saved page and placement with the site's code.
+- One match: reopen only that Funnel from its Studio link. Do not call create_funnel_draft.
+- More than one: stop and ask the owner which one to use.
+- None: continue below.`;
+
+const websiteRecheck = "When you come back to a saved draft, read website_connection again and check the checkout, any extra and whether the card is saved for a follow-up offer. Don't offer to install what's already there.";
+
 /* LEA-3013: an AI-built sales page that keeps its own address and design. */
-const websitePurchase = `Sell from a page the founder already has
+const websitePurchase = (check = "") => `Sell from a page the founder already has
 Use this for the one_time_purchase starter on an existing page, such as /audit. Keep the page, its address and its design.
-1. Check the workspace and whether a Funnel already exists for this page. Reopen it from its Studio link instead of creating another. Confirm the price with get_offer_catalog. Add an optional extra with an order bump on the payment element only when the founder asks for one.
+${check}1. Confirm each approved one-time price with get_offer_catalog. Add an extra only when the founder asks for one: use compose_offer with order_bump true on the existing Payment element, with a one-time price in the same currency. If the mix they want isn't supported, stop and explain what is.
 2. Use the SaaSFunnels code the site already has. If it's missing, set it up first. Never add a second copy or your own payment form.
-3. Look for a placement already on the page and reuse it. Only if there is none, add it in one of these two ways, never both:
+3. Look for a placement already on the page and reuse it. Only if there is none, add it in one of these two ways, never both. Use the placement and page saved in the draft. A changed offer at the same placement needs no second one:
 - The site uses the SaaSFunnels code snippet: add website_connection.host.inline_if_missing from get_funnel_definition once, where the offer goes. Do not call registerPlacement as well. If it's missing or null, stop and ask the owner to check the placement in Studio.
-- The app has already loaded the SDK and mounts its own elements: register the placement once when the page opens and remove it when the page closes. The snippet's queue can't return a cleanup function, so never use this with the snippet:
+- The app has already loaded the SDK and mounts its own elements: register the placement once when the page opens and remove it only when the customer leaves the page. The snippet's queue can't return a cleanup function, so never use this with the snippet:
 
 ~~~js
 const unmount = window.saasfunnels.funnels.registerPlacement({
   key: "one_time_purchase", // the placement saved in the draft
   mount, // the element on the page where the offer goes
-  trafficEntries: [{ kind: "route", eventKey: "website.route" }],
+  trafficEntries: [{ kind: "route", eventKey: "website.route" }], // the start saved in the draft
 });
-// When the page closes:
+// Only when the customer leaves the page:
 unmount();
 ~~~
 
-4. Show the change to the site and wait for a yes. Keep the page usable when no Funnel shows.
+4. Show the change to the site and wait for a yes. Keep the page usable when no Funnel shows. ${websiteRecheck}
 5. If the site can't receive orders yet, tell the owner to connect Purchases and receipts in Studio and check a sample before taking orders. A sample never gives anyone access.
 6. Finish with the exact studio_url, whether it's ready for Test, what setup is missing and the next check. The owner pays, refunds and publishes.
 If the founder needs steps this page can't show, explain that they need a hosted page and wait for a yes.`;
 
 const launchSteps = (goal: string, template?: string, link?: string, apiBaseUrl?: string) => {
   const existing = suppliedLink(goal, link);
-  if (existing !== undefined) return resumeSteps(goal, existing, undefined, apiBaseUrl);
+  if (existing !== undefined) {
+    const steps = resumeSteps(goal, existing, undefined, apiBaseUrl);
+    return template === "one_time_purchase" && !steps.startsWith("Stop.") ? `${steps}\n\n${websiteRecheck}` : steps;
+  }
   const hosted = template === "self_liquidating";
   return `Goal: ${goal}
 
 ${checkTarget}
 If the request or brief already identifies a Funnel, follow the existing draft workflow only. Never start a second draft.
-${template ? `The requested starter key is ${JSON.stringify(template)}.` : "Never assume a paid acquisition goal."}
+${template === "one_time_purchase" ? `${websitePageCheck}\n` : ""}${template ? `The requested starter key is ${JSON.stringify(template)}.` : "Never assume a paid acquisition goal."}
 - For a requested starter, call list_funnel_templates. Match the exact key or confirm an ambiguous name. Choose it only if available is true. If the lookup fails, resolve access or retry the read before making a choice.
 - If the starter is missing or unavailable, explain the returned reason if given. Keep the goal, audience, placement and success event. Check which alternatives actually support the requested action. Explain the smallest workable change and wait for explicit approval before substituting any starter, starting blank or changing the experience. Respect a refusal. Never clone a disabled starter or submit its key.
 - For a new build or an approved alternative, use the agreed starter or start blank for standard steps (omit template_key). For native components or live app data, follow build_custom_designed_funnel with renderer app instead of continuing below. Keep an explicit hosted page on renderer page.
 - Missing setup is separate. Check features and needs_feature_with_limit for a required Feature. Ask about ambiguous choices. Identify any missing event, placement or payment setup. For a commercial action check terms with get_offer_catalog. If a tool cannot express the exact action, point the owner to Offer in Studio on the same draft, or explain the missing capability if unsupported. Never substitute a different purchase or bypass approval.
 Only on the agreed path, call create_funnel_draft once with a UUID v4 request_key and the chosen template_key and feature_key when applicable. Keep funnel_id and studio_url. On timeout reconcile the result before retrying with the same request_key. Never retry with a new key.
-${template === "one_time_purchase" ? `\n${websitePurchase}\n\n` : ""}${hosted ? "For this hosted offer confirm the domain, Stripe price and fulfillment destination. Skip app installation and entry binding." : `For a hosted offer only when explicitly requested check the domain, Stripe price and fulfillment instead of installing an SDK.
+${template === "one_time_purchase" ? `\n${websitePurchase()}\n\n` : ""}${hosted ? "For this hosted offer confirm the domain, Stripe price and fulfillment destination. Skip app installation and entry binding." : `For a hosted offer only when explicitly requested check the domain, Stripe price and fulfillment instead of installing an SDK.
 For embedded experiences check get_install_status for the intended origin, consent, identity, placement and event. Explain missing prerequisites. Only with host owner approval propose_funnel_entry_installation, wire the approved entry, apply_funnel_entry and submit_funnel_entry_evidence. Confirm event mapping when authorized. Use run_funnel_binding_test in Test and recheck the checklist.`}
 
 ${finishSteps}
@@ -401,21 +412,21 @@ export function funnelPlaybookFile(target: "claude-code" | "codex" | "cursor" | 
     funnelBriefInstructions + "\n\nUse the SaaSFunnels MCP tools to build, wire up and test Funnels in this app. Use the configured environment. The default hosted server is https://app.saasfunnels.com/mcp. `npx saasfunnels agent install` connects it for Claude Code and Cursor.";
   if (target === "claude-code")
     return {
-      contents: `---\nname: saasfunnels-funnels\ndescription: Set up SaaSFunnels, find growth opportunities, review Results, and build and test Funnels with the SaaSFunnels MCP tools. Use when asked to set up SaaSFunnels, to add a Funnel, cancellation flow, upgrade prompt or failed-payment recovery, to change or improve one, to make Funnels match the app, to build a Funnel the app draws itself, or to keep the SaaSFunnels catalog in sync with this app's pricing. Also use when customers can't finish something, a form or feature keeps failing, or when building or reviewing a checkout, plan limit, export, import, invite or other action customers rely on.\n---\n\n# SaaSFunnels Funnels\n\n${intro}\n\n${growthWorkflow}\n\n${journeyWorkflow}\n\n## ${websitePurchase}\n\n${body}\n`,
+      contents: `---\nname: saasfunnels-funnels\ndescription: Set up SaaSFunnels, find growth opportunities, review Results, and build and test Funnels with the SaaSFunnels MCP tools. Use when asked to set up SaaSFunnels, to add a Funnel, cancellation flow, upgrade prompt or failed-payment recovery, to change or improve one, to make Funnels match the app, to build a Funnel the app draws itself, or to keep the SaaSFunnels catalog in sync with this app's pricing. Also use when customers can't finish something, a form or feature keeps failing, or when building or reviewing a checkout, plan limit, export, import, invite or other action customers rely on.\n---\n\n# SaaSFunnels Funnels\n\n${intro}\n\n${growthWorkflow}\n\n${journeyWorkflow}\n\n## ${websitePurchase(websitePageCheck + "\n\n")}\n\n${body}\n`,
       path: ".claude/skills/saasfunnels-funnels/SKILL.md",
     };
   if (target === "codex")
     return {
-      contents: `---\nname: saasfunnels-funnels\ndescription: Find growth opportunities, review Results, and build, wire up and test SaaSFunnels Funnels in this app with the SaaSFunnels MCP tools. Also use when customers can't finish something, a form or feature keeps failing, or when building or reviewing a checkout, plan limit, export, import, invite or other action customers rely on.\n---\n\n# SaaSFunnels Funnels\n\n${intro}\n\n${growthWorkflow}\n\n${journeyWorkflow}\n\n## ${websitePurchase}\n\n${body}\n`,
+      contents: `---\nname: saasfunnels-funnels\ndescription: Find growth opportunities, review Results, and build, wire up and test SaaSFunnels Funnels in this app with the SaaSFunnels MCP tools. Also use when customers can't finish something, a form or feature keeps failing, or when building or reviewing a checkout, plan limit, export, import, invite or other action customers rely on.\n---\n\n# SaaSFunnels Funnels\n\n${intro}\n\n${growthWorkflow}\n\n${journeyWorkflow}\n\n## ${websitePurchase(websitePageCheck + "\n\n")}\n\n${body}\n`,
       path: ".agents/skills/saasfunnels-funnels/SKILL.md",
     };
   if (target === "cursor")
     return {
-      contents: `---\ndescription: Find growth opportunities, review Results, and build, wire up and test SaaSFunnels Funnels with the SaaSFunnels MCP tools. Also use when customers can't finish something, a form or feature keeps failing, or when building or reviewing a checkout, plan limit, export, import, invite or other action customers rely on.\nalwaysApply: false\n---\n\n# SaaSFunnels Funnels\n\n${intro}\n\n${growthWorkflow}\n\n${journeyWorkflow}\n\n## ${websitePurchase}\n\n${body}\n`,
+      contents: `---\ndescription: Find growth opportunities, review Results, and build, wire up and test SaaSFunnels Funnels with the SaaSFunnels MCP tools. Also use when customers can't finish something, a form or feature keeps failing, or when building or reviewing a checkout, plan limit, export, import, invite or other action customers rely on.\nalwaysApply: false\n---\n\n# SaaSFunnels Funnels\n\n${intro}\n\n${growthWorkflow}\n\n${journeyWorkflow}\n\n## ${websitePurchase(websitePageCheck + "\n\n")}\n\n${body}\n`,
       path: ".cursor/rules/saasfunnels-funnels.mdc",
     };
   return {
-    contents: `# SaaSFunnels Funnels\n\n${intro}\n\n${growthWorkflow}\n\n${journeyWorkflow}\n\n## ${websitePurchase}\n\n${body}\n`,
+    contents: `# SaaSFunnels Funnels\n\n${intro}\n\n${growthWorkflow}\n\n${journeyWorkflow}\n\n## ${websitePurchase(websitePageCheck + "\n\n")}\n\n${body}\n`,
     path: "SAASFUNNELS-FUNNELS.md",
   };
 }

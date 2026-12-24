@@ -25,6 +25,31 @@ describe("selling from an existing page (LEA-3013)", () => {
     expect(loadedApp).toContain("unmount();");
   });
 
+  it("looks for the page's own Funnel before creating one", () => {
+    const text = launch({ template: "one_time_purchase" });
+    expect(text.indexOf("Before creating anything, check whether this page already has a Funnel")).toBeGreaterThan(0);
+    expect(text.indexOf("Before creating anything")).toBeLessThan(text.indexOf("call create_funnel_draft once"));
+    for (const part of ["More than one: stop and ask the owner", "Do not call create_funnel_draft."]) expect(text).toContain(part);
+    expect(launch({ template: "cancellation_save" })).not.toContain("Before creating anything, check whether this page");
+  });
+
+  it("adds an extra to the existing payment and rechecks a saved checkout", () => {
+    const text = launch({ template: "one_time_purchase" });
+    for (const part of ["compose_offer with order_bump true on the existing Payment element", "a one-time price in the same currency",
+      "If the mix they want isn't supported, stop", "read website_connection again", "Don't offer to install what's already there",
+      "A changed offer at the same placement needs no second one", "Only when the customer leaves the page"]) expect(text).toContain(part);
+  });
+
+  it("rechecks the saved checkout when it reopens a draft from its Studio link", () => {
+    const id = "22222222-2222-4222-8222-222222222222";
+    const studio_url = `https://app.saasfunnels.com/api/workspaces/open?workspace=${id}&next=${encodeURIComponent(`/app/funnels/${id}`)}`;
+    const text = launch({ goal: "Keep selling the audit", studio_url, template: "one_time_purchase" });
+    expect(text).toContain(`Reopen only Funnel ${id}`);
+    expect(text).toContain("read website_connection again");
+    expect(text).not.toContain("registerPlacement");
+    expect(launch({ goal: "Keep selling the audit", studio_url })).not.toContain("read website_connection again");
+  });
+
   it("leaves other starters and unusable links alone", () => {
     for (const template of ["cancellation_save", "self_liquidating"]) expect(launch({ template })).not.toContain("registerPlacement");
     expect(launch({})).not.toContain("registerPlacement");
@@ -42,6 +67,7 @@ describe("selling from an existing page (LEA-3013)", () => {
       const first = await readFile(path, "utf8");
       expect(first.split(snippet)).toHaveLength(2);
       expect(first).toContain("website_connection.host.inline_if_missing");
+      expect(first.split("Before creating anything, check whether this page already has a Funnel")).toHaveLength(2);
       await install();
       expect(await readFile(path, "utf8")).toBe(first);
     } finally {
