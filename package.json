@@ -1,6 +1,6 @@
 {
   "name": "saasfunnels",
-  "version": "0.28.1",
+  "version": "0.29.0",
   "private": false,
   "description": "SaaSFunnels CLI and local stdio MCP server",
   "author": "SaaSFunnels",
@@ -48,6 +48,7 @@
   "scripts": {
     "build": "node scripts/build.mjs",
     "prepack": "npm run build",
+    "sync:contracts": "node scripts/sync-runtime-contracts.mjs",
     "test": "vitest run",
     "test:cli": "vitest run tests/cli.test.ts",
     "test:mcp": "vitest run tests/mcp.test.ts",

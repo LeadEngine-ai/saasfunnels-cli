@@ -54,9 +54,13 @@ This writes the Funnel playbooks for your agent and connects it to the hosted Sa
 - **Cursor:** adds the `saasfunnels` server to `.cursor/mcp.json` and keeps your other servers.
 - **Codex:** prints the steps to add the server in Codex's settings.
 
-Running it again is safe. Add `--no-mcp` to write only the playbooks. The playbooks are also MCP prompts: `set_up`, which sets up SaaSFunnels in each of your repos part by part with one yes from you for every change to Stripe, GitHub or your sites, `launch_funnel`, `add_cancellation_flow`, `recover_failed_payments`, `edit_funnel`, `improve_funnel`, `build_custom_designed_funnel`, and `sync_catalog`, which makes the Catalog match your pricing code and Stripe, drafts every fix for you to publish, and turns on automatic catalog sync.
+Running it again is safe. Add `--no-mcp` to write only the playbooks. The playbooks are also MCP prompts: `set_up`, which sets up SaaSFunnels in each of your repos part by part with one yes from you for every change to Stripe, GitHub or your sites, `launch_funnel`, `add_cancellation_flow`, `recover_failed_payments`, `edit_funnel`, `improve_funnel`, `build_custom_designed_funnel`, `diagnose_conversion_friction`, `instrument_customer_journey`, `verify_customer_journey`, and `sync_catalog`, which makes the Catalog match your pricing code and Stripe, drafts every fix for you to publish, and turns on automatic catalog sync.
+
+You don't need those names. Tell your agent "customers say the export fails" and it checks what failed, who recovered and what isn't recorded, then suggests one fix. When it builds or reviews something customers rely on, it suggests only the events that action is missing. It asks before changing code, a draft or anything live.
 
 When a requested starter is unavailable, the `launch_funnel` playbook asks your agent to explain the limitation and get your approval before switching to another starter, a blank draft, or your own app components. Share an existing Studio link to keep editing that Funnel.
+
+To sell from a page you already have, ask "Keep my sales page at /audit and add a one-time purchase." Your agent keeps the page and its address, uses the SaaSFunnels code already on the site, shows you the change first and returns the Studio link with what is left to set up.
 
 For Feature trials, seat changes and add-ons, ask the agent to check the existing Offer and its plan mapping. If the terms need new configuration, open the step’s Offer in Studio. The agent can then check the saved terms with `review_offer_terms`.
 
@@ -75,6 +79,46 @@ saasfunnels funnels types <funnel_id> --check src/funnel-types.ts --json
 ```
 
 This reads the draft and never uploads or overwrites the file. Exit 0 means the recorded bindings match. Copy and targeting can change without changing these bindings. Exit 1 lists the placement, components, fields or actions to review. Exit 2 means the check lacks evidence, including older files without a binding snapshot. Use the app version you shipped to establish a baseline. Generating both files from the new draft cannot establish support. Always confirm the running app in Test.
+
+### Find missing measurement for one action
+
+```bash
+saasfunnels events discover --action report.export --json      # local and read-only
+saasfunnels doctor --coverage --action report.export --json    # compared with your workspace
+```
+
+`events discover` reads JavaScript and TypeScript in the current Git repository. It follows your own tracking functions, PostHog, Segment and direct API calls, and returns the entry, gate, failure and success paths for the action, the events found on each, and at most one suggested change. Dynamic event names, other languages, calls it can't follow and missing server code are returned under `unknown`, never as missing. It sends nothing and changes nothing.
+
+`doctor --coverage` sends only the action, event names, their steps and whether they come from a server or browser. It returns `event_observed`, `code_present`, `mapping_incomplete`, `missing` or `unknown` for each step. Use `--feature <key>` to tie it to a Catalog Feature and `--workspace-id <id>` to stop if the key belongs to another workspace.
+
+Exit 0 means every step is covered, 1 means something needs fixing, and 2 means the check couldn't tell or couldn't run.
+
+### Check one action and its Test journey
+
+```bash
+saasfunnels events sample --sequence > report-export.json      # an export that times out, then works
+saasfunnels events validate --sequence report-export.json --json
+```
+
+This checks the file on your computer: order, duplicates, resends, account and attempt IDs, and fields that would be blanked. It returns separate results for local validity, receipt, retry, outcome and linkage. Receipt is always `not_checked` here, and a retry or outcome is `simulated`. Test and Live attempts are never joined, even through `retry_of`. Exit 0 means the sequence is valid, 1 means it needs fixing, and 2 means the file couldn't be read.
+
+```bash
+saasfunnels funnels verify <funnel_id> --environment test --json > before.json
+# finish one Test visit
+saasfunnels funnels verify <funnel_id> --environment test --since before.json --expect expected.json --json
+```
+
+This reads counts for one published version in Test. It never falls back to Live, sends an event or completes a step. With `--since` it reports only what's new. Counts can't show which visit had which result, or in what order, so a failure and a success are reported as `ambiguous`, never as a confirmed retry. To check a retry, ask your agent for `get_funnel_results` in Test: its `recoveries` follow each visit. Exit 0 means the visit or your expectation was confirmed, 1 means it wasn't, and 2 means the check couldn't run or the answer wasn't for this workspace, Funnel, version or Test.
+
+### Warn when a pull request may stop an event
+
+```bash
+saasfunnels ci measurement-check --approve --action report.export --used-by "Export upgrade, Weekly exports"
+saasfunnels ci measurement-check --base origin/main --json
+saasfunnels ci measurement-check --print-workflow
+```
+
+`--approve` saves the events your code sends for one action in `.saasfunnels/measurement.json`, which you commit. Later changes are compared with the copy on the base branch, so a pull request can't approve itself. The check is local, needs no key and never writes the list; `--approve` and `--remove` refuse to run in CI. It reports events that are `not_found`, `renamed`, `moved_to_browser` or `attempt_id_not_found`. `moved` is harmless, and `unclear` means the code goes through something the check can't follow. Findings exit 0. Exit 2 means the check couldn't run. `--print-workflow` prints a GitHub workflow without secrets for you to add.
 
 ### Plans and pricing
 

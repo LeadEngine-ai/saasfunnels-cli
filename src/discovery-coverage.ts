@@ -21,12 +21,13 @@ export type DiscoveryLimitation = {
 };
 const exec = promisify(execFile);
 
-/** Coverage is evidence about what was not interpreted, never an entitlement.
- * Only bounded repository-relative paths leave the machine, after approval. */
-export async function discoverCoverageLimitations(
+/** Reads the application's own source, one file at a time. Skips ignored,
+ * generated, test and sensitive files. Nothing leaves the machine. */
+export async function readRepositorySources(
   cwd: string,
-  onSource?: (file: ts.SourceFile) => void,
-): Promise<DiscoveryLimitation[]> {
+  onSource: (path: string, source: string) => void,
+  onUnsupported: (path: string, contents: Buffer) => void,
+) {
   const { stdout } = await exec(
     "git",
     ["ls-files", "--cached", "--others", "--exclude-standard", "-z", "--", "."],
@@ -37,14 +38,6 @@ export async function discoverCoverageLimitations(
     throw new Error(
       "Feature discovery needs attention: more than 50,000 repository files. Narrow the application repository before scanning.",
     );
-  const sources = new Map<string, string>();
-  const results = new Map<DiscoveryLimitation["code"], Set<string>>();
-  const evidence = new Map<string, string>();
-  const record = (code: DiscoveryLimitation["code"], file: string) => {
-    const paths = results.get(code) ?? new Set<string>();
-    paths.add(file);
-    results.set(code, paths);
-  };
   for (const path of files) {
     if (
       path.length > 200 ||
@@ -72,13 +65,7 @@ export async function discoverCoverageLimitations(
         throw new Error(
           "Unsupported source exceeds the 2 MB scan limit. Narrow the discovery scope before retrying.",
         );
-      evidence.set(
-        path,
-        createHash("sha256")
-          .update(await readFile(join(cwd, path)))
-          .digest("hex"),
-      );
-      record("unsupported_language", path);
+      onUnsupported(path, await readFile(join(cwd, path)));
       continue;
     }
     if (
@@ -87,7 +74,25 @@ export async function discoverCoverageLimitations(
       stat.size > 2_000_000
     )
       continue;
-    const source = await readFile(join(cwd, path), "utf8");
+    onSource(path, await readFile(join(cwd, path), "utf8"));
+  }
+}
+
+/** Coverage is evidence about what was not interpreted, never an entitlement.
+ * Only bounded repository-relative paths leave the machine, after approval. */
+export async function discoverCoverageLimitations(
+  cwd: string,
+  onSource?: (file: ts.SourceFile) => void,
+): Promise<DiscoveryLimitation[]> {
+  const sources = new Map<string, string>();
+  const results = new Map<DiscoveryLimitation["code"], Set<string>>();
+  const evidence = new Map<string, string>();
+  const record = (code: DiscoveryLimitation["code"], file: string) => {
+    const paths = results.get(code) ?? new Set<string>();
+    paths.add(file);
+    results.set(code, paths);
+  };
+  await readRepositorySources(cwd, (path, source) => {
     sources.set(path, source);
     evidence.set(path, createHash("sha256").update(source).digest("hex"));
     const file = parseApplicationSource(path, source);
@@ -151,7 +156,10 @@ export async function discoverCoverageLimitations(
       ts.forEachChild(node, visit);
     };
     visit(file);
-  }
+  }, (path, contents) => {
+    evidence.set(path, createHash("sha256").update(contents).digest("hex"));
+    record("unsupported_language", path);
+  });
   const resolvePlanConstant = planConstantResolver(sources);
   for (const [path, source] of sources) {
     if (

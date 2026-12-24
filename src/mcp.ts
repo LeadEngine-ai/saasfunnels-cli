@@ -1,3 +1,4 @@
+import { checkEventSequence, SequenceFileError } from "./event-sequence.js";
 import { createInterface } from "node:readline";
 import {
   DEVELOPER_TOOLS_CONTRACT_SCHEMA_VERSION,
@@ -915,7 +916,7 @@ export function saasFunnelsMcpToolDefinitions({
         readOnlyHint: true,
       },
       description:
-        "Validate a Direct API, PostHog, or Segment event payload locally and return missing identity, unsafe field, idempotency, and mapping hints.",
+        "Check event payloads before sending them. Pass payload for one event: identity, unsafe fields, resend safety and mapping. Pass sequence for one action's attempts, failures and retries: order, duplicates, and whether a retry is tied to the first try. This checks what you pass and never shows that an event arrived.",
       inputSchema: {
         additionalProperties: false,
         properties: {
@@ -924,13 +925,24 @@ export function saasFunnelsMcpToolDefinitions({
               "Event payload object to validate. Do not include secrets or arbitrary free text.",
             type: "object",
           },
+          sequence: {
+            description:
+              "Direct API events for one customer action, instead of payload. Use placeholder IDs, never customer data.",
+            properties: {
+              action: { description: "Such as report.export.", type: "string" },
+              events: { items: { type: "object" }, maxItems: 200, minItems: 1, type: "array" },
+              expect: { description: "Expected counts, such as { recovered: 1, total: 1 }.", type: "object" },
+              steps: { description: "Which step an unusual event name records, such as { export_broke: \"failed\" }.", type: "object" },
+            },
+            required: ["events"],
+            type: "object",
+          },
           source: {
             default: "direct",
             enum: developerToolEventSources,
             type: "string",
           },
         },
-        required: ["payload"],
         type: "object",
       },
       name: "validate_event_payload",
@@ -2192,13 +2204,13 @@ export function saasFunnelsMcpToolDefinitions({
           readOnlyHint: false,
         },
         description:
-          "Turn a Funnel's alerts on or off, as Funnel settings does: sales_ready (sales-ready lead alerts) or display_failure (when the Funnel can't display on a page). Alerts go to the workspace's alert tools listed in get_funnel_integrations.",
+          "Turn a Funnel's alerts on or off, as Funnel settings does: sales_ready (sales-ready lead alerts), display_failure (when the Funnel can't display on a page) or funnel_failure (when payment setup keeps failing for Live customers; off until someone turns it on). sales_ready also pauses or resumes every alert for the Funnel. display_failure and funnel_failure are separate choices and never resume paused alerts, so check alerts in get_funnel_integrations after a change. Alerts go to the workspace's alert tools listed in get_funnel_integrations.",
         inputSchema: {
           additionalProperties: false,
           properties: {
             api_base_url: apiBaseUrlSchema,
             funnel_id: { type: "string" },
-            kind: { enum: ["sales_ready", "display_failure"], type: "string" },
+            kind: { enum: ["sales_ready", "display_failure", "funnel_failure"], type: "string" },
             on: { type: "boolean" },
           },
           required: ["funnel_id", "kind", "on"],
@@ -2789,6 +2801,16 @@ export async function callSaaSFunnelsMcpTool(
       );
     }
     if (name === "validate_event_payload") {
+      if (args.sequence !== undefined) {
+        if (args.payload !== undefined)
+          throw new McpProtocolError(-32602, "Pass payload or sequence, not both.");
+        try {
+          return result(checkEventSequence(objectArg(args, "sequence")) as unknown as JsonObject);
+        } catch (error) {
+          if (error instanceof SequenceFileError) throw new McpProtocolError(-32602, error.message);
+          throw error;
+        }
+      }
       return result(
         validateDeveloperToolEventPayload({
           payload: objectArg(args, "payload"),

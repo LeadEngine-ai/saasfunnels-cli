@@ -182,6 +182,9 @@ describe("Funnel playbooks and setup tools (LEA-2260, LEA-2263)", () => {
       "improve_funnel",
       "build_custom_designed_funnel",
       "sync_catalog",
+      "diagnose_conversion_friction",
+      "instrument_customer_journey",
+      "verify_customer_journey",
     ]);
     const prompt = await handleSaaSFunnelsMcpMessage({
       id: 2,
