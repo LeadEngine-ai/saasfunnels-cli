@@ -35,6 +35,8 @@ async function cli(args: string[], contents: unknown) {
   return result;
 }
 
+const decision = () => ({ funnel_journey_id: crypto.randomUUID(), funnel_version_id: crypto.randomUUID() });
+
 describe("event sequences", () => {
   it("checks the example: a timeout, then a success on one attempt", () => {
     const report = checkEventSequence({ events: exampleExportEvents(), expect: { recovered: 1, total: 1 } });
@@ -80,8 +82,7 @@ describe("event sequences", () => {
     expect(crossed).toMatchObject({ attempts: { ambiguous: 2, completed: 0 }, ok: false, results: { linkage: { state: "ambiguous" } } });
     const retried = [event("attempted", 0), event("failed", 1), event("attempted", 2, { attempt_id: "att_2", retry_of: "att_1" }, { account_id: "acct_2" })];
     expect(codes(retried)).toContain("error:retry_crosses_accounts");
-    const [first, second] = [crypto.randomUUID(), crypto.randomUUID()];
-    expect(codes([event("attempted", 0, { funnel_version_id: first }), event("succeeded", 1, { funnel_version_id: second })])).toContain("error:attempt_crosses_releases");
+    expect(codes([event("attempted", 0, decision()), event("succeeded", 1, decision())])).toContain("error:attempt_crosses_releases");
   });
 
   it("keeps Test and Live attempts apart, even with the same id", () => {
@@ -109,6 +110,28 @@ describe("event sequences", () => {
       expect(new Set(report.issues.map((issue) => issue.code))).toEqual(new Set(["retry_crosses_environments"]));
     }
     expect(retry(mark, mark)).toMatchObject({ attempts: { recovered: 1, total: 1 }, ok: true });
+  });
+
+  it("counts versions the way SaaSFunnels does", () => {
+    const [first, second] = [decision(), decision()];
+    const retried = (failure: object, success: object) => checkEventSequence([
+      event("attempted", 0, failure), event("failed", 1, failure),
+      event("attempted", 5, { attempt_id: "att_2", retry_of: "att_1", ...success }),
+      event("succeeded", 6, { attempt_id: "att_2", retry_of: "att_1", ...success }),
+    ]);
+    // Only the success has to name the version.
+    expect(retried({}, first)).toMatchObject({ attempts: { recovered: 1, total: 1 }, issues: [], ok: true });
+    expect(retried(first, first)).toMatchObject({ attempts: { recovered: 1, total: 1 }, issues: [], ok: true });
+    expect(retried(first, second)).toMatchObject({ attempts: { failed: 1, completed: 1, recovered: 0, total: 2 }, results: { successful_retry: { state: "not_in_file" } } });
+    // A version without its journey is blanked, so it can't split the attempt.
+    const { funnel_version_id } = second;
+    expect(retried({ funnel_version_id }, first)).toMatchObject({ attempts: { recovered: 1, total: 1 }, issues: [{ code: "unsafe_field", message: expect.stringContaining("together") }, { code: "unsafe_field" }], ok: false });
+    const split = checkEventSequence([event("attempted", 0), event("failed", 1, first), event("succeeded", 2, second)]);
+    expect(split).toMatchObject({ attempts: { recovered: 0 }, ok: false, results: { linkage: { state: "ambiguous" } } });
+  });
+
+  it("needs a success after the failure, not at the same moment", () => {
+    expect(checkEventSequence([event("attempted", 0), event("failed", 1), event("succeeded", 1)]).attempts).toMatchObject({ completed: 1, recovered: 0 });
   });
 
   it("doesn't join attempts through a hidden id", () => {

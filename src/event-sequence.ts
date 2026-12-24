@@ -4,6 +4,7 @@
    about what SaaSFunnels received. */
 import {
   countAttempts,
+  funnelReferences,
   sharedEventSteps,
   stepForEventName,
   validateDeveloperToolEventPayload,
@@ -133,7 +134,8 @@ export function checkEventSequence(input: unknown): SequenceReport {
       index,
       name,
       occurred,
-      release: text(properties.funnel_version_id),
+      /* A version sent without its journey is blanked, so it names nothing. */
+      release: funnelReferences(properties)?.funnel_version_id ?? null,
       retryOf: text(properties.retry_of),
       step,
       test: isTest(properties),
@@ -142,7 +144,7 @@ export function checkEventSequence(input: unknown): SequenceReport {
 
   const usable = rows.filter((row) => row.step && row.attemptId && row.duplicateOf === null && !Number.isNaN(row.occurred));
   /* A Test attempt and a Live one are never the same attempt, even with the
-     same id. The id comes first, so a hidden one is still recognised. */
+     same id. */
   const attemptKey = (test: boolean, id: string) => `${id}:${test ? "test" : "live"}`;
   const byAttempt = new Map<string, typeof usable>();
   for (const row of usable) {
@@ -199,10 +201,12 @@ export function checkEventSequence(input: unknown): SequenceReport {
   const attempts = usable.length
     ? countAttempts(usable.map((row) => ({
         account: row.account,
-        attemptId: attemptKey(row.test, row.attemptId!),
+        attemptId: row.attemptId,
         occurredAt: new Date(row.occurred).toISOString(),
-        retryOf: row.retryOf && attemptKey(row.test, row.retryOf),
+        release: row.release,
+        retryOf: row.retryOf,
         step: row.step!,
+        test: row.test,
       })))
     : null;
   const expected = compareExpected(file.expect, attempts);

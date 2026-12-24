@@ -50,13 +50,21 @@ export type AttemptCounts = {
   total: number;
   unresolved: number;
 };
-/** Groups events into attempts the way SaaSFunnels does. */
+/** The Funnel decision a server event names. It is kept only as a pair. */
+export function funnelReferences(properties: Record<string, unknown>): {
+  funnel_journey_id: string;
+  funnel_version_id: string;
+} | null;
+/** Groups events into attempts the way SaaSFunnels does. Test and Live are
+    kept apart, and so are two events that name different Funnel versions. */
 export function countAttempts(rows: Array<{
   account: string | null;
   attemptId: string | null;
   occurredAt: string;
+  release?: string | null;
   retryOf: string | null;
   step: MeasurementStep;
+  test?: boolean;
 }>): AttemptCounts;
 export function stepForEventName(name: string, action: string): MeasurementStep | null;
 export function actionSlug(action: string): string;

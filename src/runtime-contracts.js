@@ -792,6 +792,10 @@ var emailTestPattern = /[A-Z0-9._%+-]+@[A-Z0-9.-]+\.[A-Z]{2,}/i;
 var tokenLikePattern = /\b((?:sk|pk|rk|whsec|xox[baprs]|gh[pousr])_[A-Za-z0-9_=-]{12,}|[A-Za-z0-9_-]{32,})\b/g;
 var eventNameTokenPattern = /\b((?:sk|pk|rk|whsec|xox[baprs]|gh[pousr])_[A-Za-z0-9_=-]{12,}|[A-Za-z0-9_-]{48,})\b/i;
 var funnelReference = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
+function funnelReferences(properties) {
+  const { funnel_journey_id: journeyId, funnel_version_id: versionId } = properties;
+  return typeof journeyId === "string" && funnelReference.test(journeyId) && typeof versionId === "string" && funnelReference.test(versionId) ? { funnel_journey_id: journeyId.toLowerCase(), funnel_version_id: versionId.toLowerCase() } : null;
+}
 var isoTimestampPattern = /^\d{4}-\d{2}-\d{2}T/;
 var semanticEventTypeSet = new Set(semanticEventTypes);
 var eventKindSet = new Set(eventKinds);
@@ -1194,11 +1198,7 @@ function normalizeEventPayload(body, source) {
     0,
     { preserveIdentifierValues: source === "stripe" }
   );
-  const { funnel_journey_id: journeyId, funnel_version_id: versionId } = properties;
-  if (source === "direct" && typeof journeyId === "string" && funnelReference.test(journeyId) && typeof versionId === "string" && funnelReference.test(versionId)) {
-    sanitizedProperties.funnel_journey_id = journeyId.toLowerCase();
-    sanitizedProperties.funnel_version_id = versionId.toLowerCase();
-  }
+  if (source === "direct") Object.assign(sanitizedProperties, funnelReferences(properties));
   if (eventName === "cancellation_complaint") {
     const reference = parseCancellationComplaintReference(properties.cancellation_complaint);
     if (reference) sanitizedProperties.cancellation_complaint = reference;
@@ -1719,6 +1719,16 @@ function scanUnsafeFields(value, path = "", found = []) {
   }
   return found;
 }
+var funnelReferencePaths = /* @__PURE__ */ new Set(["properties.funnel_journey_id", "properties.funnel_version_id"]);
+function unsafeFieldsFor(source, body) {
+  const found = scanUnsafeFields(body);
+  if (source !== "direct") return found;
+  const kept = funnelReferences(objectValue2(body.properties));
+  return found.flatMap((issue) => {
+    if (!issue.path || !funnelReferencePaths.has(issue.path)) return [issue];
+    return kept ? [] : [{ ...issue, message: "Send funnel_journey_id and funnel_version_id together, both from the same Funnel decision. One without the other is blanked." }];
+  });
+}
 function eventPreview(event) {
   return {
     account_id: event.account_id,
@@ -1803,7 +1813,7 @@ function validateDeveloperToolEventPayload({
     );
   }
   base.errors.push(...invalidSemanticTypeErrors(body, source));
-  const unsafeFields = scanUnsafeFields(body);
+  const unsafeFields = unsafeFieldsFor(source, body);
   base.errors.push(...unsafeFields);
   base.redaction = {
     redacted_payload: redactPayload(body),
@@ -2306,11 +2316,11 @@ function stepForEventName(name, action) {
   return null;
 }
 var redacted = (value) => Boolean(value && /^\[redacted[^\]]*\]/.test(value.trim()));
-function countAttempts(rows) {
+function retryChains(rows, separateReleases) {
   const parents = /* @__PURE__ */ new Map();
-  const id = (account, attempt) => JSON.stringify([account, attempt]);
+  const id = (row, attempt) => JSON.stringify([row.test ?? false, row.account, separateReleases ? row.release : null, attempt]);
   for (const row of rows) {
-    if (row.retryOf && !redacted(row.retryOf) && row.retryOf !== row.attemptId) parents.set(id(row.account, row.attemptId), id(row.account, row.retryOf));
+    if (row.retryOf && !redacted(row.retryOf) && row.retryOf !== row.attemptId) parents.set(id(row, row.attemptId), id(row, row.retryOf));
   }
   const root = (key2) => {
     const visited = /* @__PURE__ */ new Set();
@@ -2321,16 +2331,29 @@ function countAttempts(rows) {
     }
     return current;
   };
-  const accountsByAttempt = /* @__PURE__ */ new Map();
   const groups = /* @__PURE__ */ new Map();
   for (const row of rows) {
-    accountsByAttempt.set(row.attemptId, (accountsByAttempt.get(row.attemptId) ?? /* @__PURE__ */ new Set()).add(row.account));
-    const key2 = root(id(row.account, row.attemptId));
-    groups.set(key2, [...groups.get(key2) ?? [], row]);
+    const key2 = root(id(row, row.attemptId));
+    const chain = groups.get(key2);
+    if (chain) chain.push(row);
+    else groups.set(key2, [row]);
   }
-  const counts = { ambiguous: 0, blocked: 0, completed: 0, failed: 0, recovered: 0, total: groups.size, unresolved: 0 };
-  for (const group of groups.values()) {
-    if (group.some((row) => accountsByAttempt.get(row.attemptId).size > 1)) {
+  return groups.values();
+}
+function countAttempts(rows) {
+  const accountsByAttempt = /* @__PURE__ */ new Map();
+  const key2 = (row) => JSON.stringify([row.test ?? false, row.attemptId]);
+  for (const row of rows) {
+    accountsByAttempt.set(key2(row), (accountsByAttempt.get(key2(row)) ?? /* @__PURE__ */ new Set()).add(row.account));
+  }
+  const groups = Array.from(retryChains(rows, false)).flatMap((chain) => {
+    const releases = new Set(chain.flatMap((row) => row.release ?? []));
+    if (releases.size <= 1) return [{ group: chain, ambiguous: false }];
+    return Array.from(retryChains(chain, true), (group) => ({ group, ambiguous: !group[0].release }));
+  });
+  const counts = { ambiguous: 0, blocked: 0, completed: 0, failed: 0, recovered: 0, total: groups.length, unresolved: 0 };
+  for (const { group, ambiguous } of groups) {
+    if (ambiguous || group.some((row) => accountsByAttempt.get(key2(row)).size > 1)) {
       counts.ambiguous += 1;
       continue;
     }
@@ -2339,7 +2362,7 @@ function countAttempts(rows) {
     const firstFailure = at("failed")[0];
     if (finished) {
       counts.completed += 1;
-      if (at("recovered").length || firstFailure && firstFailure <= finished) counts.recovered += 1;
+      if (firstFailure && firstFailure < finished) counts.recovered += 1;
     } else if (firstFailure) counts.failed += 1;
     else if (at("blocked").length) counts.blocked += 1;
     else counts.unresolved += 1;
@@ -2862,6 +2885,7 @@ export {
   featureInstrumentationManifestProducers,
   featureInstrumentationManifestSchema,
   featureInstrumentationScanRoles,
+  funnelReferences,
   getDeveloperToolAgentHandoffArtifacts,
   getDeveloperToolSourceContract,
   journeyPlaybooks,
