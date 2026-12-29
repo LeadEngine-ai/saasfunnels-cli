@@ -172,6 +172,23 @@ the difference as a draft through the same tools the hosted MCP uses. It never
 publishes and never sends file contents. `--keep-prices <plan keys>` leaves a
 plan's prices as they are in Catalog. Saving needs a key with `funnels:author`.
 
+If your app has a free tier, map its server plan key to a paid plan and an
+exact price from `get_catalog_drift`. For example, to offer Launch to Builder users, run
+
+```bash
+saasfunnels catalog sync --source lib/pricing.ts --free-plan builder=launch:stripe.price.launch_monthly --dry-run
+```
+
+Replace the example keys with yours. The free tier must appear in your
+pricing code with its name and Features or limits, without a Stripe product
+or price. Replace `--dry-run` with `--send` to save a draft. This adds the
+upgrade option and keeps existing destinations. Separate multiple mappings
+with commas. You can pass the same flag to `ci catalog-sync` or use
+`catalog-sync-free-plan` in the GitHub Action.
+
+Your server still needs to identify which accounts have the free plan.
+A missing Stripe subscription does not establish free access.
+
 ### Automatic catalog sync
 
 ```bash

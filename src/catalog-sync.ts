@@ -10,7 +10,23 @@ export type CodePlan = {
   key: string;
   name: string;
   prices: { key: string }[];
+  productKey?: string;
+  components?: readonly unknown[];
 };
+
+type FreeDestination = { target_plan_key: string; price_key: string };
+type FreePlan = {
+  plan_key: string;
+  name: string;
+  features: CodePlan["features"];
+  destinations: FreeDestination[];
+};
+
+export function parseFreePlan(value: string) {
+  const match = /^([a-z][a-z0-9_.-]{0,79})=([a-z][a-z0-9_.-]{0,79}):([A-Za-z0-9_.-]{1,240})$/.exec(value);
+  if (!match) throw new Error("Use --free-plan source=paid_plan:price_key with an exact Catalog price key.");
+  return { source: match[1], target_plan_key: match[2], price_key: match[3] };
+}
 
 type CatalogPriceSummary = {
   amount: string | null;
@@ -22,6 +38,7 @@ type CatalogPriceSummary = {
 
 export type CatalogDrift = {
   catalog: {
+    app_managed_plans?: FreePlan[];
     features: Array<{ archived: boolean; feature_key: string; kind: "limit" | "on_off"; name: string; unit: string | null }>;
     plans: Array<{
       features: Record<string, boolean | number | "unlimited">;
@@ -86,7 +103,7 @@ const heldCount = /(member|seat|user|workspace|account|funnel|project|site|domai
 export function buildCatalogSyncPlan(
   code: CodePlan[],
   drift: CatalogDrift,
-  options: { keepPrices?: string[] } = {},
+  options: { keepPrices?: string[]; freePlans?: string[] } = {},
 ): CatalogSyncPlan {
   const changes: CatalogChange[] = [];
   const lines: string[] = [];
@@ -95,6 +112,24 @@ export function buildCatalogSyncPlan(
   const keepPrices = new Set(options.keepPrices ?? []);
   const catalogPlans = drift.catalog.plans;
   const matched = new Set<string>();
+  const freePlans = new Map((drift.catalog.app_managed_plans ?? []).map(plan => [plan.plan_key, plan]));
+  const additions = new Map<string, FreeDestination[]>();
+  for (const mapping of options.freePlans ?? []) {
+    const { source, target_plan_key, price_key } = parseFreePlan(mapping);
+    if (!Array.isArray(drift.catalog.app_managed_plans))
+      throw new Error("This Catalog does not report app-managed plans. Refresh the connection before editing them.");
+    const sources = code.filter(plan => plan.key === source);
+    if (sources.length !== 1 || catalogPlans.some(plan => plan.plan_key === source))
+      throw new Error("Choose one free plan from your pricing code with a key separate from billed plans.");
+    const target = catalogPlans.find(plan => plan.plan_key === target_plan_key);
+    if (!target?.selling || target.lifecycle !== "current" ||
+        !Object.values(target.prices).some(price => price.price_key === price_key))
+      throw new Error("Choose a current paid plan and its exact selling price from Catalog.");
+    const destinations = additions.get(source) ?? [...(freePlans.get(source)?.destinations ?? [])];
+    if (!destinations.some(route => route.target_plan_key === target_plan_key && route.price_key === price_key))
+      destinations.push({ target_plan_key, price_key });
+    additions.set(source, destinations);
+  }
 
   /* Features first, so plans can use new ones. */
   const definitions = new Map(drift.catalog.features.map((feature) => [feature.feature_key, feature]));
@@ -126,7 +161,30 @@ export function buildCatalogSyncPlan(
     if (!feature.archived && !codeFeatures.has(feature.feature_key))
       notes.push(`Feature ${feature.name} isn't in your pricing code. Archive it in Catalog if it's gone.`);
 
+  function setFeatures(plan: CodePlan, target: Pick<FreePlan, "features" | "name" | "plan_key">) {
+    const features: CodePlan["features"] = {};
+    for (const [key, value] of Object.entries(plan.features)) {
+      if (mismatched.has(key) || target.features[key] === value) continue;
+      features[key] = value;
+      lines.push(`${target.name}: ${definitions.get(key)?.name ?? featureName(key)} ${valueText(target.features[key])} → ${valueText(value)}`);
+    }
+    if (Object.keys(features).length) changes.push({ type: "set_features", plan_key: target.plan_key, features });
+  }
+
   for (const plan of code) {
+    const existing = freePlans.get(plan.key);
+    const destinations = additions.get(plan.key) ?? existing?.destinations;
+    if (destinations) {
+      if (plan.prices.length || plan.productKey || plan.components?.length)
+        throw new Error("A free plan cannot have Stripe prices, products or add-ons. Review your pricing code.");
+      if (!existing || existing.name !== plan.name || existing.destinations.length !== destinations.length) {
+        changes.push({ type: "set_app_managed_plan", plan_key: plan.key, name: plan.name, destinations });
+        lines.push(`${plan.name}: free plan managed by your app. Upgrades: ${destinations.map(route =>
+          catalogPlans.find(p => p.plan_key === route.target_plan_key)?.name ?? route.target_plan_key).join(", ") || "none"}.`);
+      }
+      setFeatures(plan, existing ?? { plan_key: plan.key, name: plan.name, features: {} });
+      continue;
+    }
     const codePriceKeys = new Set(plan.prices.map((price) => price.key));
     const target =
       catalogPlans.find((candidate) => candidate.plan_key === plan.key) ??
@@ -135,7 +193,7 @@ export function buildCatalogSyncPlan(
       notes.push(
         plan.prices.length
           ? `${plan.name}: not in Catalog. Add it in Catalog from its Stripe Product, then run catalog sync again.`
-          : `${plan.name}: no Stripe Price, so it isn't a Catalog plan.`,
+          : `${plan.name}: no Stripe price. For a free plan, specify --free-plan ${plan.key}=paid_plan:price_key.`,
       );
       continue;
     }
@@ -172,18 +230,18 @@ export function buildCatalogSyncPlan(
       if (Object.keys(update).length) changes.push({ type: "set_prices", plan_key: target.plan_key, prices: update });
     }
 
-    const features: Record<string, boolean | number | "unlimited"> = {};
-    for (const [key, value] of Object.entries(plan.features)) {
-      if (mismatched.has(key) || target.features[key] === value) continue;
-      features[key] = value;
-      lines.push(`${label}: ${definitions.get(key)?.name ?? featureName(key)} ${valueText(target.features[key])} → ${valueText(value)}`);
-    }
-    if (Object.keys(features).length) changes.push({ type: "set_features", plan_key: target.plan_key, features });
+    setFeatures(plan, target);
   }
 
   /* A plan the catalog still sells that pricing code no longer has is retired. */
   for (const plan of catalogPlans) {
     if (matched.has(plan.plan_key) || plan.lifecycle !== "current") continue;
+    // A free-tier file may contain none of the merchant's paid plans.
+    if (!matched.size || additions.size || [...freePlans.values()].some(source =>
+      source.destinations.some(route => route.target_plan_key === plan.plan_key))) {
+      notes.push(`${plan.name}: absent from this source. Kept in Catalog.`);
+      continue;
+    }
     changes.push({ type: "move_to_legacy", plan_key: plan.plan_key, replacement_plan_key: null });
     lines.push(`${plan.name}: move to Legacy`);
   }

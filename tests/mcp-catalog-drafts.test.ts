@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from "vitest";
 
-import { callSaaSFunnelsMcpTool } from "../src/mcp.js";
+import { callSaaSFunnelsMcpTool, saasFunnelsMcpToolDefinitions } from "../src/mcp.js";
 
 function recorder() {
   const calls: Array<{ body?: unknown; method: string; url: string }> = [];
@@ -23,6 +23,19 @@ describe("catalog draft tools (LEA-2382)", () => {
     apiBaseUrlOverride: "https://app.saasfunnels.test",
     env: { SAASFUNNELS_API_KEY: "sf_test_key_value" },
     fetch: fetchImpl,
+  });
+
+  it("advertises free plans and forwards exact destinations and access together", async () => {
+    const tool = saasFunnelsMcpToolDefinitions({ allowFunnelWrites: true }).find(tool => tool.name === "propose_catalog_change");
+    expect(JSON.stringify(tool?.inputSchema)).toContain("set_app_managed_plan");
+    const { calls, fetchImpl } = recorder();
+    const changes = [
+      { type: "set_app_managed_plan", plan_key: "reader", name: "Reader",
+        destinations: [{ target_plan_key: "pro", price_key: "stripe.price.pro" }] },
+      { type: "set_features", plan_key: "reader", features: { exports: 5 } },
+    ];
+    await callSaaSFunnelsMcpTool("propose_catalog_change", { changes }, { ...base(fetchImpl), allowFunnelWrites: true });
+    expect(calls[0]?.body).toEqual({ changes });
   });
 
   it("reads drift, and drafts changes only when writes are on", async () => {
