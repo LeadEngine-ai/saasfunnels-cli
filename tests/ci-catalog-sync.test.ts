@@ -52,6 +52,15 @@ function commands(input: { cwd: () => string; remote?: string | null; gh?: "miss
 }
 
 describe("ci catalog-sync workflow and remotes", () => {
+  it("carries explicit free plan mappings to both workflow modes", () => {
+    const text = renderCatalogSyncWorkflow({
+      cliVersion: SAASFUNNELS_CLI_VERSION, defaultBranch: "main", sources: ["pricing.ts"],
+      freePlans: ["reader=pro:stripe.price.pro", "reader=pro:stripe.price.annual"],
+    });
+    expect(parse(text).jobs["catalog-sync"].steps[2].run)
+      .toContain('--free-plan reader=pro:stripe.price.pro,reader=pro:stripe.price.annual "${MODE}"');
+  });
+
   it("renders the paths, the default branch, the pinned version and keep-prices", () => {
     const text = renderCatalogSyncWorkflow({
       cliVersion: "0.20.0",

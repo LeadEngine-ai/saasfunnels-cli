@@ -17,6 +17,7 @@ const price = (key: string, lookup: string, interval: "month" | "year", amount: 
 
 const drift = (): CatalogDrift => ({
   catalog: {
+    app_managed_plans: [],
     features: [
       { archived: false, feature_key: "discounts", kind: "on_off", name: "Discounts", unit: null },
       { archived: false, feature_key: "team_members", kind: "limit", name: "Team members", unit: "members" },
@@ -77,10 +78,10 @@ afterEach(async () => {
   dir = null;
 });
 
-async function run(growMonthly: string, args: string[]) {
+async function run(growMonthly: string, args: string[], source = pricing(growMonthly)) {
   dir = await mkdtemp(join(tmpdir(), "saasfunnels-catalog-sync-"));
   await mkdir(join(dir, "lib"));
-  await writeFile(join(dir, "lib/pricing.ts"), pricing(growMonthly));
+  await writeFile(join(dir, "lib/pricing.ts"), source);
   const calls: Array<{ body?: unknown; method: string; url: string }> = [];
   const fetchImpl = vi.fn(async (url: string | URL, init?: RequestInit) => {
     calls.push({ body: init?.body ? JSON.parse(String(init.body)) : undefined, method: init?.method ?? "GET", url: String(url) });
@@ -98,6 +99,56 @@ async function run(growMonthly: string, args: string[]) {
 }
 
 describe("saasfunnels catalog sync", () => {
+  const freeCode = 'export const plans = [{ id: "builder", name: "Builder", features: { discounts: false }, quotas: { team_members: 1 } }];';
+  const monthly = "builder=launch:stripe.price.l_m";
+  const route = { target_plan_key: "launch", price_key: "stripe.price.l_m" };
+
+  it("adds an explicit free source and its limits in one draft, leaving billed plans alone", async () => {
+    const { calls, result } = await run("", ["--send", "--free-plan", monthly], freeCode);
+    expect(result.exitCode).toBe(0);
+    expect(calls[1]?.body).toEqual({ changes: [
+      { type: "set_app_managed_plan", name: "Builder", plan_key: "builder", destinations: [route] },
+      { type: "set_features", plan_key: "builder", features: { discounts: false, team_members: 1 } },
+    ] });
+  });
+
+  it("does not infer a free tier or retire paid plans from an unpriced source", async () => {
+    const { calls, result } = await run("", ["--send"], freeCode);
+    expect(result.stdout).toContain("--free-plan");
+    expect(calls).toHaveLength(1);
+  });
+
+  it.each(["builder=grow:stripe.price.l_m", "builder", "missing=launch:stripe.price.l_m", ""])(
+    "does not write on a malformed or mismatched mapping %s", async mapping => {
+      const { calls, result } = await run("", ["--free-plan", mapping, "--send"], freeCode);
+      expect(result.exitCode).toBe(2);
+      expect(calls).toHaveLength(1);
+    },
+  );
+
+  it("rejects treating a billed plan as free", async () => {
+    const { calls, result } = await run("grow_monthly", ["--send", "--free-plan=launch=grow:stripe.price.g_m"]);
+    expect(result.stderr).toContain("separate from billed plans");
+    expect(calls).toHaveLength(1);
+  });
+
+  it("keeps existing free destinations on repeat sync and adds only the requested price", () => {
+    const current = drift();
+    const source = { key: "reader", name: "Reader", features: { discounts: false }, prices: [] };
+    current.catalog.app_managed_plans = [
+      { plan_key: source.key, name: source.name, features: source.features, destinations: [route] },
+      { plan_key: "visitor", name: "Visitor", features: {}, destinations: [] },
+    ];
+    expect(buildCatalogSyncPlan([source], current).changes).toEqual([]);
+    const more = buildCatalogSyncPlan([source], current, {
+      freePlans: ["reader=launch:stripe.price.l_m", "reader=launch:stripe.price.l_y"],
+    });
+    expect(more.changes).toEqual([{
+      type: "set_app_managed_plan", name: "Reader", plan_key: "reader",
+      destinations: [route, { target_plan_key: "launch", price_key: "stripe.price.l_y" }],
+    }]);
+  });
+
   it("drafts exactly the price changed in code, and retires a plan code no longer has", async () => {
     const { calls, result } = await run("grow_founding_monthly", ["--send"]);
     expect(result.exitCode).toBe(0);

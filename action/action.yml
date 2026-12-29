@@ -52,6 +52,10 @@ inputs:
     description: Comma-separated plan keys whose prices catalog-sync leaves as they are in Catalog.
     required: false
     default: ""
+  catalog-sync-free-plan:
+    description: Comma-separated free plan mappings in the form source=paid_plan:price_key.
+    required: false
+    default: ""
 
 runs:
   using: composite
@@ -129,6 +133,7 @@ runs:
         SAASFUNNELS_API_KEY: ${{ inputs.api-key }}
         CATALOG_SYNC_SOURCE: ${{ inputs.catalog-sync-source }}
         CATALOG_SYNC_KEEP_PRICES: ${{ inputs.catalog-sync-keep-prices }}
+        CATALOG_SYNC_FREE_PLAN: ${{ inputs.catalog-sync-free-plan }}
       run: |
         set -euo pipefail
         # A pull request only shows the difference; the default branch saves
@@ -137,6 +142,7 @@ runs:
         ARGS=(catalog sync "${MODE}" --api-base-url "${{ inputs.api-base-url }}")
         if [ -n "${CATALOG_SYNC_SOURCE}" ]; then ARGS+=(--source "${CATALOG_SYNC_SOURCE}"); fi
         if [ -n "${CATALOG_SYNC_KEEP_PRICES}" ]; then ARGS+=(--keep-prices "${CATALOG_SYNC_KEEP_PRICES}"); fi
+        if [ -n "${CATALOG_SYNC_FREE_PLAN}" ]; then ARGS+=(--free-plan "${CATALOG_SYNC_FREE_PLAN}"); fi
         npx --yes "saasfunnels@${{ inputs.cli-version }}" "${ARGS[@]}" | tee "${RUNNER_TEMP}/catalog-sync.txt"
         {
           echo "### Catalog"

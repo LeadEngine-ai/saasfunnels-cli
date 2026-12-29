@@ -10,7 +10,7 @@ import {
 } from "./login.js";
 import { dirname, join, resolve } from "node:path";
 import { extractSetupPricing, PricingExtractionError } from "./setup-pricing.js";
-import { buildCatalogSyncPlan, catalogPricesFromDrift, type CatalogDrift } from "./catalog-sync.js";
+import { buildCatalogSyncPlan, catalogPricesFromDrift, parseFreePlan, type CatalogDrift } from "./catalog-sync.js";
 import { runGuidedSetup, submitApprovedSetupPlans, safeRepositoryKey } from "./setup-run.js";
 import { mkdir, readFile, writeFile } from "node:fs/promises";
 import {
@@ -151,7 +151,7 @@ function parseArgs(argv: string[]): ParsedArgs {
       continue;
     }
 
-    const [rawName, inlineValue] = value.slice(2).split("=", 2);
+    const [rawName, inlineValue] = value.slice(2).split(/=(.*)/s, 2);
     const next = argv[index + 1];
     if (inlineValue === undefined && booleanFlags.has(rawName)) {
       flags[rawName] = true;
@@ -257,9 +257,9 @@ Usage:
   ${SAASFUNNELS_CLI_NAME} plans handoff --repository-key <key> --repository-revision <rev> --integration-id <uuid> [--send] [--json]
   ${SAASFUNNELS_CLI_NAME} catalog discover [feature setup options]
   ${SAASFUNNELS_CLI_NAME} catalog validate [file] [--json]
-  ${SAASFUNNELS_CLI_NAME} catalog sync [--source <paths>] [--keep-prices <plan keys>] [--dry-run] [--send] [--json]
+  ${SAASFUNNELS_CLI_NAME} catalog sync [--source <paths>] [--keep-prices <plan keys>] [--free-plan <source=target:price_key>] [--dry-run] [--send] [--json]
   ${SAASFUNNELS_CLI_NAME} catalog diff [feature setup options]
-  ${SAASFUNNELS_CLI_NAME} ci catalog-sync [--source <paths>] [--keep-prices <plan keys>] [--yes] [--force] [--dry-run] [--no-browser] [--non-interactive] [--json]
+  ${SAASFUNNELS_CLI_NAME} ci catalog-sync [--source <paths>] [--keep-prices <plan keys>] [--free-plan <source=target:price_key>] [--yes] [--force] [--dry-run] [--no-browser] [--non-interactive] [--json]
   ${SAASFUNNELS_CLI_NAME} ci measurement-check [--base <branch>] [--json] | --approve --action <name> [--used-by <names>] | --remove --action <name> | --print-workflow
   ${SAASFUNNELS_CLI_NAME} doctor [--events] [--mappings] [--destinations] [--signals] [--json]
   ${SAASFUNNELS_CLI_NAME} doctor --coverage --action <name> [--feature <key>] [--label <text>] [--workspace-id <id>] [--funnel-id <id> [--site <url>] [--environment test|production]] [--json]
@@ -774,7 +774,15 @@ async function commandCatalogSync(
       `${error instanceof PricingExtractionError ? error.message : "Pricing couldn't be read."} Nothing was sent.\n`,
     );
   }
-  const plan = buildCatalogSyncPlan(codePlans, drift, { keepPrices: flagList(flags, "keep-prices") });
+  let plan;
+  try {
+    plan = buildCatalogSyncPlan(codePlans, drift, {
+      keepPrices: flagList(flags, "keep-prices"), freePlans: freePlanFlags(flags),
+    });
+  } catch (error) {
+    const message = error instanceof Error ? error.message : "Review the free plan mapping.";
+    return json ? jsonResult(2, { ok: false, error: message, saved: false }) : result(2, "", message + " Nothing was saved.\n");
+  }
   const summary = [
     plan.lines.length ? `Changes from ${files.join(", ")}:\n${plan.lines.map((line) => `  ${line}`).join("\n")}` : "Catalog matches your pricing code.",
     plan.notes.length ? `\nNot changed:\n${plan.notes.map((note) => `  ${note}`).join("\n")}` : "",
@@ -812,6 +820,13 @@ async function commandCatalogSync(
   );
 }
 
+function freePlanFlags(flags: ParsedArgs["flags"]) {
+  if (flags["free-plan"] === undefined) return [];
+  const mappings = (flagString(flags, "free-plan") ?? "").split(",").map(value => value.trim());
+  mappings.forEach(parseFreePlan);
+  return mappings;
+}
+
 /* Automatic catalog sync (LEA-2401): a GitHub workflow plus a catalog sync
    key saved as a GitHub secret, in one command. */
 async function commandCi(
@@ -825,6 +840,12 @@ async function commandCi(
   const json = jsonMode(flags);
   const base = apiBaseUrl(options, flags);
   const interactive = !json && !hasFlag(flags, "non-interactive");
+  let freePlans;
+  try {
+    freePlans = freePlanFlags(flags);
+  } catch (error) {
+    return result(2, "", (error instanceof Error ? error.message : "Review --free-plan.") + "\n");
+  }
   const outcome = await setUpCiCatalogSync({
     apiBaseUrl: base,
     apiBaseUrlInWorkflow: base === SAASFUNNELS_DEFAULT_API_BASE_URL ? undefined : base,
@@ -835,6 +856,7 @@ async function commandCi(
     fetch: options.fetch,
     force: hasFlag(flags, "force"),
     fs: filesystem(options),
+    freePlans,
     json,
     keepPrices: flagList(flags, "keep-prices"),
     noBrowser: hasFlag(flags, "no-browser"),

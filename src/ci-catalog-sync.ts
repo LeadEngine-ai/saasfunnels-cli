@@ -38,6 +38,7 @@ export type CiCatalogSyncOptions = {
   fetch?: typeof fetch;
   force: boolean;
   fs: FileSystem;
+  freePlans?: string[];
   json: boolean;
   keepPrices: string[];
   noBrowser: boolean;
@@ -73,6 +74,7 @@ export function renderCatalogSyncWorkflow(input: {
   apiBaseUrl?: string;
   cliVersion: string;
   defaultBranch: string;
+  freePlans?: string[];
   keepPrices?: string[];
   sources: string[];
 }) {
@@ -81,6 +83,7 @@ export function renderCatalogSyncWorkflow(input: {
     `npx --yes saasfunnels@${input.cliVersion} catalog sync`,
     `--source ${shellWord(input.sources.join(","))}`,
     ...(input.keepPrices?.length ? [`--keep-prices ${shellWord(input.keepPrices.join(","))}`] : []),
+    ...(input.freePlans?.length ? [`--free-plan ${shellWord(input.freePlans.join(","))}`] : []),
     ...(input.apiBaseUrl ? [`--api-base-url ${shellWord(input.apiBaseUrl)}`] : []),
     `"\${MODE}"`,
   ].join(" ");
@@ -212,6 +215,7 @@ export async function setUpCiCatalogSync(options: CiCatalogSyncOptions): Promise
     apiBaseUrl: options.apiBaseUrlInWorkflow,
     cliVersion: options.cliVersion,
     defaultBranch,
+    freePlans: options.freePlans,
     keepPrices: options.keepPrices,
     sources,
   });
