@@ -147,9 +147,6 @@ describe("Funnel playbooks name only hosted tools (LEA-2322)", () => {
       "settings_url", "set_experiment", "drop_off", "build_custom_designed_funnel", "pause_days",
       /* The catalog playbook's fields from get_catalog_drift (LEA-2401). */
       "catalog_url", "draft_waiting", "draft_changes", "plans_changed_in_stripe", "funnels_losing_offer", "automatic_sync",
-      /* The set_up playbook's parts and fields (LEA-2410). */
-      "setup_url", "waiting_for", "allowed_sites", "app_users", "sign_in_route", "confirm_events", "link_customers",
-      "customers_url", "read_plans",
       /* LEA-2424: the setup code from the merchant's prompt. */
       "setup_code", "plan_key", "opportunity_key",
       /* The one-time purchase starter (LEA-3013). */
@@ -169,12 +166,12 @@ describe("Funnel playbooks name only hosted tools (LEA-2322)", () => {
       expect(named.has(name)).toBe(true);
       hosted.add(name);
     }
+    // The app owns set_up and the steps it returns (LEA-2410).
+    hosted.add("set_up");
     const unknown = [...named].filter((word) => !hosted.has(word) && !notTools.has(word));
     expect(unknown).toEqual([]);
     for (const tool of ["compose_offer", "set_up_payment", "update_brand_kit", "propose_brand_kit", "run_funnel_test",
-      "archive_funnel_draft", "request_publish", "render_funnel_step", "render_funnel", "get_setup_status",
-      "report_setup_progress", "add_allowed_site", "create_funnel_server_key", "create_setup_access_key",
-      "link_stripe_customers"])
+      "archive_funnel_draft", "request_publish", "render_funnel_step", "render_funnel", "set_up"])
       expect(named.has(tool)).toBe(true);
     expect(text).not.toContain("enable-funnel-writes");
   });

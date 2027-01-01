@@ -65,8 +65,6 @@ describe("customer journey playbooks (LEA-3000)", () => {
       for (const moment of ["Right after SaaSFunnels is set up", "You build or change something", "You review a change"])
         expect(contents).toContain(moment);
     }
-    const setUp = saasFunnelsPlaybooks.find((playbook) => playbook.name === "set_up")!.render({});
-    expect(setUp).toContain("instrument_customer_journey. Wait for a yes.");
   });
 
   it.each(["production", "test"])("checks failures before suggesting a change in %s", (environment) => {
